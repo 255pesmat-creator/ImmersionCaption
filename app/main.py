@@ -42,7 +42,7 @@ def _install_exception_hooks() -> None:
     threading.excepthook = thread_hook
 
 
-RUNNING_MUTEX = "ImmersionCaption.Running"  # AppMutex in installer/AppLiveCaption.iss
+RUNNING_MUTEX = "ImmersionCaption.Running"
 _mutex_handles: list[int] = []
 
 
@@ -116,6 +116,16 @@ def main() -> int:
         accent = getSystemAccentColor()
         if accent.isValid():
             setThemeColor(accent)
+
+    if (not cfg.get(cfg.setupDone) and not cfg.get(cfg.welcomeDone)
+            and "--start" not in sys.argv and "--minimized" not in sys.argv):
+        from app.ui.welcome import Welcome
+        app.setQuitOnLastWindowClosed(False)
+        welcome = Welcome()
+        if not welcome.exec() and not welcome.skipped:
+            return 0
+        welcome.deleteLater()
+        app.setQuitOnLastWindowClosed(True)
 
     from app.ui.main_window import MainWindow
 

@@ -40,7 +40,7 @@ class TrayIcon(QSystemTrayIcon):
         self.menu.addSeparator()
         self.menu.addActions([self.overlay_action, self.click_action])
         self.menu.addSeparator()
-        self.menu.addActions([self.quit_action])
+        self.menu.addActions([self.update_action, self.quit_action])
         self.setContextMenu(self.menu)
         self.activated.connect(self._on_activated)
 

@@ -2,26 +2,25 @@
 
 Practice Japanese with audio from your Windows PC. See the original captions, add English hints to selected words, or show a full English translation alongside them.
 
-**[Download ImmersionCaption for Windows x64](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.9.1/ImmersionCaption-0.9.1-Windows.zip)** · [All downloads and checksums](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.9.1)
+**[Download Setup for Windows x64](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.9.2/ImmersionCaption-0.9.2-Setup.exe)** · [Core ZIP and checksums](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.9.2)
 
 ## First session
 
-1. Extract the entire Windows ZIP to a folder you can write to. Open **ImmersionCaption.exe** inside it. Keep the other files beside it.
-2. Select **Automatic** and **Set up**. Allow time and disk space for the speech model and optional NVIDIA libraries. You can use a CPU. The Windows ZIP includes the Japanese dictionary and Mei voice. No Python installation is required.
-3. Open **Immersion**. In **Settings → Languages**, choose Japanese. Select system audio, play Japanese speech, then press **Start**.
-4. Adjust hint density in the session bar. Hover over a word for a preview or click for the dictionary. Press **Listen** to hear a synthesized reading.
-5. Stop capture when finished. Use **Layout → Edit layout and modules** to choose which panels appear next time.
+1. Run the installer. Setup installs for your Windows account and creates a Start menu entry and an optional desktop shortcut. No Python installation is needed.
+2. Choose Japanese to install dictionary and reading tools. Add Mei for offline pronunciation. Select Live for immediate listening. The separate synchronized mode requires VB-CABLE.
+3. Select **Automatic → Set up** or choose a smaller speech model. Large V3 and the NVIDIA libraries can require about 4 GB of downloads. Watch progress in Models. Setup tests the loaded model with a synthetic Japanese clip.
+4. Open **Immersion**, select system audio and press **Start** while Japanese speech is playing. Hover over a word for a preview or click for the dictionary. Press **Listen** for a synthesized reading.
+5. Adjust hint density in the session bar. Stop capture when finished.
 
-## Which download?
+## Installation and upgrades
 
-| Asset | When to choose it |
-| --- | --- |
-| Windows ZIP | Recommended. Includes Japanese and the offline Mei voice. |
-| Core ZIP | Smaller installation. Add Japanese and Mei through **Pack downloads** in the main menu or **Settings → Languages → Download language packs**. Restart after adding Japanese. |
-| Japanese 1.5.0 and Mei 1.0 ZIPs | For offline installation. Leave the archives intact and select **Install from ZIP** in Pack downloads. The filenames retain 0.9.0 because these components are unchanged. |
-| Source code | For development. GitHub's automatic source archives do not include the Windows executable. |
+- **Setup** is recommended. Close the app and run a newer installer in the same folder to update. Windows Settings → Apps removes the application and keeps your profile.
+- **Core ZIP** contains the same application without installation. Extract the whole folder before opening ImmersionCaption.exe.
+- **Pack downloads** installs Japanese and Mei on demand. For offline installation, select the [unchanged v0.9.1 release archives](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.9.1) using Install from ZIP. Restart after adding Japanese from Settings. The first-launch wizard loads new packs immediately.
+- **Upgrading from the previous Windows ZIP** reuses normal Windows profile settings, downloaded models and GPU support. If the previous copy bundled Japanese or Mei, install them once from Pack downloads. Separate portable profiles remain separate.
+- **Settings → About** checks GitHub for updates. Daily startup checks are optional. Installing an update requires you to open the release and run the installer.
 
-The speech model is a separate download in both editions. The Core app supports transcription without a study pack. Japanese is the only study pack in this release. Recordings can be added locally. No speaker recording collection is included.
+Keep portable paths short. Windows may fail to load native pronunciation libraries in deeply nested folders. See [the setup guide](START-HERE.txt) for audio routing and troubleshooting.
 
 ## Audio, privacy and limitations
 
@@ -48,13 +47,21 @@ Install Mei from **Pack downloads**. For the automated tests, run the following 
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-To build the executable, run the following command. Copy pack-host.txt next to the resulting executable to enable the release download source.
+## Build a Windows release
+
+Install Inno Setup 6, prepare the Python environment and dictionary as above, and run the following command.
 
 ```powershell
-.\.venv\Scripts\python.exe -m PyInstaller AppLiveCaption.spec
+.\.venv\Scripts\python.exe tools/release.py
 ```
 
-The [language pack guide](app/immersion/README.md) describes the pack API. The release build also uses the optional Mei component. Set ALC_JA_VOICE_WHEEL to the path of the pyopenjtalk-plus 0.4.1.post10 CPython 3.12 Windows x64 wheel before building to include it. The packaging script checks the wheel digest.
+The script runs the tests and builds an installer, Core ZIP and SHA256.txt in a new version directory under dist. It refuses to replace an existing build. The language pack catalog pins the separate Japanese and voice releases. See the [language pack guide](app/immersion/README.md).
+
+For maintainers, update the version, README, release notes and setup guide together. Verify a fresh install, upgrade, uninstall and relaunch. Push the tested commit and its matching v-prefixed tag to the project repository. With GitHub CLI authenticated, run the following command from that clean checkout to create a draft, upload and verify the three files, then publish the release.
+
+```powershell
+.\.venv\Scripts\python.exe tools/release.py --publish
+```
 
 ## Credits and license
 

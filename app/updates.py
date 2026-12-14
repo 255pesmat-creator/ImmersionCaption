@@ -1,7 +1,6 @@
 """Checks GitHub for a newer release, without blocking the UI.
 
-Only runs when the user asks (Settings > About, or the tray menu); the app
-makes no network requests on its own.
+Checks on request or once daily at startup when explicitly enabled.
 """
 
 from __future__ import annotations
@@ -39,6 +38,19 @@ class Release:
     url: str  # the release page on GitHub
 
 
+def update_due(enabled, last, today):
+    return enabled and last != today
+
+
+def parse_release(data):
+    if data.get("draft") or data.get("prerelease"):
+        return None
+    tag = data["tag_name"]
+    if not isinstance(tag, str) or not re.fullmatch(r"v?[0-9]+(?:[.][0-9]+){1,3}", tag):
+        raise ValueError("Invalid release tag")
+    return Release(version_from_tag(tag), f"{REPO_URL}/releases/tag/{tag}")
+
+
 class UpdateChecker(QObject):
     """Asks the GitHub API for the latest published release (drafts and pre-releases are skipped)."""
 
@@ -67,6 +79,6 @@ class UpdateChecker(QObject):
             return
         try:
             data = json.loads(bytes(reply.readAll().data()))
-            self.finished.emit(Release(version_from_tag(data["tag_name"]), data["html_url"]))
+            self.finished.emit(parse_release(data))
         except (ValueError, KeyError, TypeError, AttributeError):
             self.failed.emit("GitHub sent an unexpected response.")

@@ -149,6 +149,8 @@ class MainWindow(FluentWindow):
         if cfg.get(cfg.rememberWindow) and cfg.get(cfg.lastStudy):
             self.switchTo(self.immersion)
         QTimer.singleShot(0, self._load_initial_model)
+        if cfg.get(cfg.setupDone) and not auto_start and cfg.get(cfg.updateChecks):
+            QTimer.singleShot(5000, self._daily_check)
 
     # -- pages that depend on later milestones ----------------------------------
     NAV_EXPANDED_WIDTH = 200  # wide enough for "Live captions" with its icon
@@ -580,8 +582,23 @@ class MainWindow(FluentWindow):
             # First start: the setup needs to know about the GPU, so it opens once the GPU was probed. (Not for
             # a start minimized at sign-in or with --start: it waits for the next normal start.)
             self._setup_checked = True
+            if (cfg.get(cfg.setupDone) and not cfg.get(cfg.welcomeDone) and not self._launched_with_start
+                    and not self.isMinimized()):
+                self._upgrade_packs()
             if not cfg.get(cfg.setupDone) and not self._launched_with_start and not self.isMinimized():
                 QTimer.singleShot(300, self.show_first_run_setup)
+
+    def _upgrade_packs(self):
+        from ..immersion.pack_store import CATALOG
+        cfg.set(cfg.welcomeDone, True)
+        if any(not item.component and item.available_folder().is_dir() for item in CATALOG):
+            return
+        bar = show_infobar("info", "Add study tools",
+                           "This installation uses separate language packs. Your existing settings are preserved.",
+                           self, duration=-1, with_buttons=True)
+        button = PushButton("Pack downloads", bar)
+        button.clicked.connect(lambda: self.settings_page.present("Pack downloads"))
+        bar.addWidget(button)
 
     def _on_gpu_support_installed(self) -> None:
         run_async(lambda: probe_gpu(refresh=True), self._on_gpu_support_probed, self)
@@ -759,10 +776,19 @@ class MainWindow(FluentWindow):
         self.tray.set_overlay_checked(on)
 
     # -- updates -------------------------------------------------------------------
-    def check_for_updates(self) -> None:
+    def _daily_check(self):
+        from datetime import date
+        from ..updates import update_due
+        today = date.today().isoformat()
+        if (not self.controller.is_running and self.isVisible() and not self.isMinimized()
+                and not self._setup_open and update_due(cfg.get(cfg.updateChecks), cfg.get(cfg.lastCheck), today)):
+            self.check_for_updates(automatic=True)
+
+    def check_for_updates(self, *_, automatic=False) -> None:
         button = self.settings_page.about_card.button
         if not button.isEnabled():
             return  # a check is already running
+        self._quiet_check = automatic
         if not hasattr(self, "updates"):
             self.updates = UpdateChecker(self)
             self.updates.finished.connect(self._on_update_checked)
@@ -781,9 +807,15 @@ class MainWindow(FluentWindow):
 
     def _on_update_checked(self, release) -> None:
         self._set_checking(False)
-        if release is None or not is_newer(release.version):  # None: nothing published yet
+        from datetime import date
+        cfg.set(cfg.lastCheck, date.today().isoformat())
+        if release is None or not is_newer(release.version):
+            if self._quiet_check:
+                return
             show_infobar("success", self.tr("You're up to date"),
                          self.tr("Version {version} is the latest version.").format(version=__version__), self, 3000)
+            return
+        if self._quiet_check and (self.controller.is_running or not self.isVisible()):
             return
         box = MessageBox(self.tr("Version {version} is available").format(version=release.version),
                          self.tr("You have version {version}. Open the download page on GitHub?").format(version=__version__),
@@ -795,6 +827,8 @@ class MainWindow(FluentWindow):
 
     def _on_update_failed(self, message: str) -> None:
         self._set_checking(False)
+        if self._quiet_check:
+            return
         show_infobar("warning", self.tr("Couldn't check for updates"), message, self, 5000)
 
     def show_and_raise(self) -> None:

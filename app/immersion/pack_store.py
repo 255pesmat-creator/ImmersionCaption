@@ -37,7 +37,7 @@ def release_host():
     config = app_dir() / "pack-host.txt"
     if config.is_file():
         return config.read_text("utf-8-sig").strip().rstrip("/")
-    return ""
+    return "https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.9.1"
 
 
 def source_for(item, source=""):

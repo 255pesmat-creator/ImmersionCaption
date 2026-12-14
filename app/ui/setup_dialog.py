@@ -29,7 +29,7 @@ class FirstRunDialog(MessageBoxBase):
         self.gpu = gpu
         self.usable = gpu_usable
         self.offer = bool(gpu_offer)
-        self.viewLayout.addWidget(SubtitleLabel(self.tr("Set up ImmersionCaption"), self))
+        self.viewLayout.addWidget(SubtitleLabel(self.tr("Speech model and acceleration"), self))
         hardware = f"{gpu.name}  ·  {gpu.total_mb / 1024:.1f} GB VRAM" if gpu else self.tr("CPU mode")
         self.viewLayout.addWidget(BodyLabel(hardware, self))
         self.gpu_box = CheckBox(self.tr("Include NVIDIA GPU support"), self)
@@ -46,8 +46,8 @@ class FirstRunDialog(MessageBoxBase):
         self.detail.setWordWrap(True)
         self.viewLayout.addWidget(self.detail)
         self.guide = CaptionLabel(self.tr(
-            "Setup loads your model at startup and tests it with a local Japanese clip. "
-            "For delayed playback, open Immersion → Buffered audio. Live captions work without VB-CABLE."), self)
+            "Setup downloads missing files and tests the model with a local Japanese clip. "
+            "Follow progress in Models. You can change the model later in Settings → Speech & Translation."), self)
         self.guide.setWordWrap(True)
         self.viewLayout.addWidget(self.guide)
         self.yesButton.setText(self.tr("Set up"))

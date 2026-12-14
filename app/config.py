@@ -95,6 +95,9 @@ class Config(QConfig):
     # First-time setup (app/ui/setup_dialog.py) was shown and finished or skipped. Settings can open it again.
     automaticModel = ConfigItem("ASR", "AutomaticModel", False, BoolValidator())
     advancedModels = ConfigItem("ASR", "AdvancedModels", False, BoolValidator())
+    welcomeDone = ConfigItem("General", "WelcomeDone", False, BoolValidator())
+    updateChecks = ConfigItem("General", "CheckUpdates", False, BoolValidator())
+    lastCheck = ConfigItem("General", "LastReleaseCheck", "")
     setupDone = ConfigItem("General", "SetupDone", False, BoolValidator())
     # Minimizing hides the window; the tray icon brings it back. The first time, a tray message says so.
     minimizeToTray = ConfigItem("General", "MinimizeToTray", True, BoolValidator())

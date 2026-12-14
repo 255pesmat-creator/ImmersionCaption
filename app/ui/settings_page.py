@@ -53,8 +53,7 @@ class AppInfoCard(PrimaryPushSettingCard):
     def __init__(self, parent=None):
         super().__init__(self.tr("Check for updates"), app_icon(), APP_NAME,
                          self.tr("Version {version}").format(version=__version__) + "  ·", parent)
-        self.button.hide()  # No fork update feed yet.
-        self.sourceLink = HyperlinkLabel(QUrl(REPO_URL), self.tr("Upstream source"), self)
+        self.sourceLink = HyperlinkLabel(QUrl(REPO_URL), self.tr("Source code"), self)
         self.licenseLink = HyperlinkLabel(QUrl(LICENSES_URL), self.tr("Licenses"), self)
         self.separator = QLabel("·", self)
         self.separator.setObjectName("contentLabel")  # styled like the version text
@@ -453,6 +452,9 @@ class SettingsPage(QDialog):
         g = SettingCardGroup(self.tr("About"), container)
         self.about_card = AppInfoCard(g)
         g.addSettingCard(self.about_card)
+        g.addSettingCard(SwitchSettingCard(FluentIcon.UPDATE, "Check for updates at startup",
+                                           "Contact GitHub once a day. Downloads only start when you choose.",
+                                           cfg.updateChecks, g))
         self.sections["About"].addWidget(g)
 
         self.select("General")
