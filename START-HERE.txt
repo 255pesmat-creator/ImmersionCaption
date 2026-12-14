@@ -1,0 +1,199 @@
+ImmersionCaption 0.9.1 | Windows x64
+
+Immersion workspace
+Open Immersion and use the layout selector for Standard, Discussion,
+Parallel, Study, Floating or Minimal. Your existing feed choices carry
+forward. Choosing a preset changes the feeds, including English translation.
+Summary is a preview panel only. It does not download or run a model.
+
+Choose Layout > Edit layout and modules. Drag a panel header to a highlighted docking area,
+resize with dividers, or use the arrow to detach or dock a panel. The
+three-dot button opens size, alignment and prior caption settings. At
+least one caption feed stays enabled. Hover over a word for a preview or click it for the full entry.
+Original captions, Immersion and transcript history support lookup even at
+zero density. English hints link back to the original word. Freeze holds the display and
+history. The overlay keeps updating.
+
+Your last layout is restored for each language. Save layout as creates
+a named snapshot available to all languages. Use Layout > Compact window to shrink the window.
+Settings remains available in every layout. Select Languages for spoken language,
+Speech & Translation for the model and GPU, or click Live, Buffered or Synced in the session bar
+to open Settings > Audio. Minimal starts
+in Compact mode. Floating panels hide when you leave Immersion.
+
+Pronunciation
+Press Listen in a hover preview or the dictionary. Settings > Pronunciation
+controls volume, slow speech and local recordings. The full Windows ZIP
+includes the offline Mei voice. In Core, install Japanese and Mei in
+Pack downloads, then restart. The source build can use the same
+Mei ZIP. For a personal recording, use Open recordings folder and add a
+16-bit PCM WAV (up to 10 seconds) named with the displayed form and
+katakana, for example 映画 [エイガ].wav. Slow mode applies to synthesis.
+Synthesized pitch can differ from native speech. In buffered mode select
+headphones or speakers for direct playback. Capturing all desktop sound
+in live mode may also capture these previews.
+
+Manual assistance exclusions
+Pause the pointer on an Original or Immersion word, inline translation or
+transcript history word to enlarge it and show a delayed preview.
+Settings > Dictionary > Show translations on hover controls the preview.
+Clicking a word always opens the dictionary. Move into the
+preview and select Hide inline translation, Hide furigana, or both. Click
+a word to use the same choices in the dictionary. Manual lookups and whole
+English translations remain available. A frozen display resumes on unfreeze.
+Only explicit exclusions are saved. Japanese uses the dictionary form, so
+conjugations share a preference and different senses of a word can share it.
+Open Settings > Exclusions to search by dictionary form, change a choice,
+remove a word, or reset a language. Reset also clears filtered-out words.
+
+Japanese vocabulary
+Settings > Vocabulary filters which words can get
+inline hints. All vocabulary is the default. Common words only and Skip
+common words use JMdict priority markers as a rough frequency guide, not
+formal difficulty levels. Expressions without a rating stay eligible.
+The filter leaves manual lookups and complete English translations alone.
+Below 100% density, a repeated word in the same sense gets at most one
+hint per caption. Up to 50%, hints wait 3, 6, then 10 captions before
+reappearing. Above 50%, fresh words take priority but repeats are allowed.
+
+Caption readings
+With Japanese pack 1.4, open Settings > Furigana. Switch it on,
+choose Hiragana, Katakana or Romaji, then set the reading size and opacity.
+Choose Original, Immersion or Both. These choices persist independently of
+dictionary preferences. Readings stay above untranslated kanji in those
+workspace panels, including detached panels. Unknown readings may be skipped.
+The standalone overlay and Live captions view are unchanged.
+
+Language packs
+The Windows ZIP already includes Japanese and Mei. In the Core edition,
+open Pack downloads from the main menu, or Settings > Languages >
+Download language packs. Select Japanese, then optionally Mei.
+
+Select Download to install directly from GitHub. For offline installation,
+use Choose folder to select a directory containing these two release files.
+    ImmersionCaption-0.9.0-Japanese-1.5.0.zip
+    ImmersionCaption-0.9.0-Mei-1.0.zip
+Keep the ZIPs intact. Click Install, or use Install from ZIP for a single
+file. If your distributor provides an HTTPS release directory, use Set
+server and click Download. Installation checks the SHA-256 digest before
+extracting files. Restart after installing Japanese. Mei is usable immediately.
+Manage installed packs in Settings > Languages. Disabling keeps settings.
+Remove sends separately installed copies to the Recycle Bin on restart.
+Names or unknown words may have no dictionary entry. Auto-detect can skip
+ambiguous captions. Choose Japanese for reliable Japanese lookups.
+
+Remembered preferences
+Each spoken language and Auto-detect has its own density and feed choices.
+Existing global preferences supply the initial values for each language.
+Japanese provides inline dictionary support. Other languages keep Whisper
+transcription and supported English translation without Japanese hints.
+
+Buffered audio, synchronized mode, manual delay, caption lead, playback
+device and automatic routing are shared preferences. If your saved output
+is unavailable, choose another device before Start. Restoring preferences
+does not start capture or switch Windows playback. Freeze is session-only.
+Settings > Remember workspace restores the window and last caption view.
+The explicit --start command still requests capture at launch.
+
+First launch
+Extract the whole folder and open ImmersionCaption.exe. Keep _internal
+beside it. Choose Automatic and Set up, or Skip to defer downloads.
+Setup checks storage and offers GPU libraries for supported NVIDIA cards.
+It prefers Large V3 when enough GPU memory is available. CPU-only PCs
+start with Base. Automatic can fall back to a smaller installed model or
+download Base if calibration predicts more than 12 seconds of delay.
+Settings > First-time setup reruns the test. Models > Advanced models
+reveals the full catalog. No model or GPU libraries ship inside this ZIP.
+
+Calibration uses a bundled synthetic Japanese clip, never your microphone.
+The app caches device timings. They estimate performance on similar audio.
+Synchronized mode uses a 9 to 12 second buffer. English adds another pass.
+Live mode and the manual delay slider are unchanged.
+
+Windows packages share settings and history in %APPDATA%\ImmersionCaption.
+Models, GPU files, logs and timing results use %LOCALAPPDATA%\ImmersionCaption
+unless you selected a custom model folder. Keep both folders on upgrade.
+For a separate portable profile, create an empty ImmersionCaption.portable
+file beside the extracted executable before opening it.
+
+Vocabulary hints
+At densities up to 50%, the same word gets one hint per caption and
+waits 3, then 6, then 10 caption positions before another hint. Only the
+last 20 captions count. Higher densities favor fresh words and permit
+repeats. At 100% all eligible words are shown. Changing density or
+clearing captions resets the selection history. No learning profile is
+stored. English can help choose a meaning when sentence boundaries align.
+
+Synchronized immersion (audio only)
+Before Start, open Immersion > Settings > Audio, enable Buffered audio and check Synchronized.
+Select your headphones and choose your routing as described below.
+Playback begins after the displayed delay. Speech is split at pauses or within
+7 seconds. Completed captions target the beginning of each phrase.
+Caption lead defaults to 0.3 seconds. Processing can add up to 2 seconds
+of extra waiting per session. After that, late captions appear when ready.
+Stop discards unplayed audio. Uncheck Synchronized for manual delay and
+drafts, or turn off Buffered audio to return to normal live capture.
+
+Buffered audio (optional, Windows 10)
+Keep headphones as your normal output. With VB-CABLE installed, open
+Immersion > Settings > Audio and click Buffered audio before Start. Select physical stereo
+headphones, 2 s delay and 0.3 s caption lead. Use 48 kHz stereo devices.
+Check "Switch Windows audio to VB-CABLE on Start and restore on Stop or exit"
+to temporarily route default playback while buffered captioning runs.
+Checking it alone leaves playback unchanged. Programs with a specific
+output selected can bypass the default. Stop to change the checkbox.
+If unchecked, route your audio app to CABLE Input manually.
+Do not enable Listen to this device. The app reads CABLE Output directly.
+Manual routes must be restored manually. Minimize leaves playback running.
+A helper restores the previous output if the app process dies. If both
+processes are killed, reopen the app for recovery. If the previous output
+is disconnected, select a connected device in Windows Sound settings.
+Stop clears delayed audio. Stop before changing devices, delay or models.
+Zero delay monitors the cable with normal device latency. Caption lead
+targets the last analyzed sample of each draft, not individual words.
+Late recognition results appear as soon as ready. Use audio-only content.
+VB-CABLE by VB-Audio is donationware. Contributions are welcome.
+https://www.vb-cable.com/
+
+Open Immersion from Live captions or the navigation bar. Both pages
+control the same session. Freeze text holds the study view only. Select
+Resume live text to catch up. The overlay continues showing live captions.
+Each enabled feed has a separate row. The latest line stays bold and up to
+three previous lines fade above it. Resize the overlay vertically for more space.
+
+Original shows the transcript. Immersion highlights English meanings in
+live Japanese drafts. These can change as Whisper revises the sentence.
+Density counts eligible words across lines. The app keeps valid selections
+as a draft grows, favors fresh words,
+and skips some ambiguous words and conjugated stems. This can result in
+fewer highlights than requested. The English line can refine a meaning.
+English requests a second Whisper pass for new completed speech and
+helps rank dictionary meanings. Use a multilingual translation-capable
+model such as Base or Large V3. Leave English off to save processing.
+Select Original to keep the transcript visible while waiting for English.
+For direct English-only transcription, use Live captions > Translate to English.
+
+Select the spoken language and System audio, then press Start.
+For Brave playback, leave the microphone off. Other sounds playing on
+the same output device can also appear in captions.
+
+Stop capture when finished. The history folder saves transcripts to disk.
+The distribution ZIP excludes models, settings, logs and session history.
+Japanese lookup requires the dictionary bundle. Spanish supports whole
+sentence translation only. Glosses are suggestions and can be wrong.
+
+Optional Japanese dictionary preview (source only)
+From the ImmersionCaption source folder in PowerShell, run
+    .\.venv\Scripts\python.exe -m pip install -r requirements-ja.txt
+    .\.venv\Scripts\python.exe -m app.immersion.packs.ja.jmdict --install
+Repeat the second command to refresh the index. To look up words offline
+    .\.venv\Scripts\python.exe -m app.immersion.packs.ja.jmdict "昨日は友達と映画を見ました。"
+The preview shows up to three senses per candidate. It does not choose
+translations in context. See THIRD_PARTY_NOTICES.md for JMdict credits.
+
+Based on AppLiveCaption 1.3.0 by Ender Yang, revision a1e134e.
+https://github.com/EnderDragonEP/AppLiveCaption
+Modified December 12, 2026 for a separate application identity, data
+directories and portable build. Upstream update controls are hidden.
+See LICENSE and THIRD_PARTY_NOTICES.md. Keep corresponding fork source
+available with any distribution.

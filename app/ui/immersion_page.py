@@ -1,0 +1,657 @@
+"""Study-only presentation. Source captions and history are never rewritten."""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from qfluentwidgets import (Action, RoundMenu, PrimaryPushButton, CaptionLabel, CheckBox, ComboBox, FluentIcon, PushButton, SimpleCardWidget,
+                            Slider, TitleLabel, TogglePushButton, qconfig)
+
+from ..config import cfg
+from ..audio.monitor import Route, available_outputs
+from ..immersion.contracts import SourceLine, StudyLine
+from ..immersion.languages import MODULES, analyze, resolve
+from .async_utils import run_async
+from .caption_model import StudyFeeds
+from .workspace import Workspace
+
+
+class ImmersionPage(QWidget):
+    settingsRequested = Signal(str)
+    voiceRequested = Signal(str, str)
+    englishChanged = Signal(bool)
+
+    def __init__(self, live, parent=None):
+        super().__init__(parent)
+        self.setObjectName("immersionPage")
+        self.live = live
+        self.profile = live.selected_language() or "auto"
+        self.generation = 0
+        self.modules = {}
+        self.active = False
+        self.supported = True
+        self.busy = False
+        self.pending = {}
+        self.words = {}
+        self.translations = {}
+        self.rendered = {}
+        self.selections = {}
+        self.density_used = None
+        self.offset = 0
+        self.problem = ""
+        self.display = StudyFeeds(self)
+        self.overlay = StudyFeeds(self)
+        self.preview = None
+        self.preview_busy = False
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 14, 22, 12)
+        root.setSpacing(8)
+        heading = QHBoxLayout()
+        self.heading_title = TitleLabel(self.tr("Immersion"), self)
+        self.heading_title.setMaximumWidth(160)
+        heading.addWidget(self.heading_title)
+        heading.addStretch()
+        self.buffer = TogglePushButton(self.tr("Buffered audio"), self)
+        self.buffer.hide()
+        self.back = PushButton(self.tr("Live captions"), self)
+        self.back.hide()
+        root.addLayout(heading)
+
+        self.sync_seconds = 9
+        self.sync_warning = ""
+        self.routing = QWidget(self)
+        route_row = QGridLayout(self.routing)
+        route_row.setContentsMargins(0, 0, 0, 0)
+        route_row.addWidget(CaptionLabel(self.tr("CABLE Output →"), self.routing), 0, 0)
+        self.output = ComboBox(self.routing)
+        self.output.setMinimumWidth(200)
+        route_row.addWidget(self.output, 0, 1, 1, 3)
+        self.delay = ComboBox(self.routing)
+        self.lead = ComboBox(self.routing)
+        for label, widget, values, default in (
+            (self.tr("Delay"), self.delay, range(0, 5001, 500), 2000),
+            (self.tr("Caption lead"), self.lead, range(0, 1001, 100), 300),
+        ):
+            col = 0 if widget is self.delay else 2
+            route_row.addWidget(CaptionLabel(label, self.routing), 1, col)
+            for value in values:
+                widget.addItem(f"{value / 1000:.1f} s", userData=value)
+                if value == default:
+                    widget.setCurrentIndex(widget.count() - 1)
+            route_row.addWidget(widget, 1, col + 1)
+        self.sync = CheckBox(self.tr("Synchronized"), self.routing)
+        self.sync.setToolTip(self.tr("9–12 s calibrated audio buffer, up to 7 s per phrase. Show only completed captions."))
+        self.sync.toggled.connect(self._sync_changed)
+        route_row.addWidget(self.sync, 2, 0, 1, 2)
+        help_button = PushButton(self.tr("VB-CABLE setup"), self.routing)
+        help_button.clicked.connect(self._cable_help)
+        route_row.addWidget(help_button, 2, 2, 1, 2)
+        self.routing.hide()
+        self.auto_route = CheckBox(self.tr("Switch Windows audio to VB-CABLE on Start and restore on Stop or exit"), self)
+        self.auto_route.setChecked(cfg.get(cfg.autoRoute))
+        self.auto_route.setToolTip(self.tr("Affects all apps using the Windows default playback device. Microphones stay unchanged."))
+        self.auto_route.hide()
+        self.buffer.toggled.connect(self._buffer_changed)
+
+        card = SimpleCardWidget(self)
+        body = QVBoxLayout(card)
+        body.setContentsMargins(10, 9, 10, 8)
+        body.setSpacing(7)
+        tools = QHBoxLayout()
+        self.quick_start = PrimaryPushButton(self.tr("Start"), card)
+        self.quick_start.clicked.connect(live.start_btn.click)
+        self.quick_start.hide()
+        tools.addWidget(self.quick_start)
+        self.options = {}
+        for title, item in [(self.tr("Original"), cfg.studyOriginal), (self.tr("Immersion"), cfg.studyMixed),
+                            (self.tr("English"), cfg.studyEnglish)]:
+            button = TogglePushButton(title, card)
+            button.setChecked(cfg.get(item))
+            self.options[button] = item
+            button.hide()
+        self.original, self.mixed, self.english = self.options
+        self.english.setToolTip(self.tr("Translate new completed lines with Whisper. Uses extra processing."))
+        if not any(b.isChecked() for b in self.options):
+            self.mixed.setChecked(True)
+        for button in self.options:
+            button.toggled.connect(self._options_changed)
+        tools.addSpacing(10)
+        self.amount = CaptionLabel(card)
+        self.slider = Slider(Qt.Horizontal, card)
+        self.slider.setRange(0, 100)
+        self.slider.setMinimumWidth(100)
+        self.slider.setToolTip(self.tr("Density and feed choices are saved per language. Up to 50%, repeated hints wait 3, 6, then 10 captions. "
+                                       "Above 50%, prefer new words but allow repeats."))
+        self.slider.setValue(cfg.get(cfg.density))
+        self.slider.valueChanged.connect(self._density)
+        tools.addWidget(self.amount)
+        tools.addWidget(self.slider, 1)
+        tools.addSpacing(10)
+        self.freeze = TogglePushButton(FluentIcon.PAUSE_BOLD, self.tr("Freeze text"), card)
+        tools.addWidget(self.freeze)
+        self.compact = TogglePushButton(self.tr("Compact"), self)
+        self.compact.setToolTip(self.tr("Hide setup controls and use a smaller workspace"))
+        self.compact.toggled.connect(self.compact_changed)
+        self.workspace = Workspace(self)
+        self.compact.hide()
+        self.workspace.summary.hide()
+        self.workspace.picker.hide()
+        self.workspace.edit_button.hide()
+        self.workspace.edit_button.toggled.connect(self.workspace.edit_button.setVisible)
+        self.layout_button = PushButton(self)
+        self.layout_button.clicked.connect(self.layout_menu)
+        self.preferences = PushButton(FluentIcon.SETTING, self.tr("Settings"), self)
+        self.preferences.clicked.connect(lambda: self.settingsRequested.emit("General"))
+        heading.addWidget(self.workspace.edit_button)
+        heading.addWidget(self.layout_button)
+        heading.addWidget(self.preferences)
+        tools.removeWidget(self.freeze)
+        tools.insertWidget(1, self.freeze)
+        self.audio_status = PushButton(self)
+        self.audio_status.clicked.connect(lambda: self.settingsRequested.emit("Audio"))
+        tools.addWidget(self.audio_status)
+        self.workspace.refresh_picker()
+        body.addWidget(self.workspace, 1)
+        body.addLayout(tools)
+        self.hint = CaptionLabel("", card)
+        self.hint.setWordWrap(True)
+        body.addWidget(self.hint)
+        root.addWidget(card, 1)
+        self.freeze.toggled.connect(self._freeze)
+        self.auto_route.toggled.connect(self._auto_changed)
+        live.captions.changed.connect(self.refresh)
+        qconfig.themeChanged.connect(self._style)
+        for item in (cfg.captionFont, cfg.captionFontSize, cfg.finalColor, cfg.partialColor):
+            item.valueChanged.connect(self._style)
+        self._style()
+        self.load_profile(self.profile)
+        self.delay.setCurrentIndex(round(cfg.get(cfg.delayMs) / 500))
+        self.lead.setCurrentIndex(round(cfg.get(cfg.leadMs) / 100))
+        self.delay.currentIndexChanged.connect(self._save_delay)
+        self.lead.currentIndexChanged.connect(lambda index: cfg.set(cfg.leadMs, index * 100) if index >= 0 else None)
+        self.output.currentIndexChanged.connect(self._save_output)
+        self.sync.setChecked(cfg.get(cfg.synchronized))
+        self.buffer.setChecked(cfg.get(cfg.buffered))
+        self.live.languageChanged.connect(self.load_profile)
+
+    def compact_changed(self, compact):
+        if compact:
+            self.workspace.edit_button.setChecked(False)
+        self.compact.setText(self.tr("Expand") if compact else self.tr("Compact"))
+        self.hint.setVisible(not compact)
+        self.quick_start.show()
+        self.quick_start.setText(self.live.start_btn.text())
+        if self.live.controls.parentWidget() is self:
+            self.live.controls.hide()
+            self.live.status.setVisible(not compact)
+
+    def layout_menu(self):
+        menu = RoundMenu(parent=self)
+        menu.closedSignal.connect(menu.deleteLater)
+        for index, name in enumerate(self.workspace.names):
+            action = Action(name, menu)
+            action.setCheckable(True)
+            action.setChecked(name == self.workspace.current)
+            action.triggered.connect(lambda _, i=index: self.workspace.choose(i))
+            menu.addAction(action)
+        menu.addSeparator()
+        for label, button in (
+            ("Finish editing" if self.workspace.editing else "Edit layout and modules", self.workspace.edit_button),
+            ("Expand window" if self.compact.isChecked() else "Compact window", self.compact),
+            ("Live captions", self.back),
+        ):
+            action = Action(label, menu)
+            action.triggered.connect(button.click)
+            menu.addAction(action)
+        menu.exec(self.layout_button.mapToGlobal(self.layout_button.rect().bottomLeft()))
+
+    def _save_delay(self, index):
+        if not self.sync.isChecked() and 0 <= index <= 10:
+            cfg.set(cfg.delayMs, index * 500)
+
+    def _save_output(self, index):
+        if index >= 0 and self.output.currentText():
+            cfg.set(cfg.outputName, self.output.currentText())
+
+    def _save_profile(self):
+        profiles = dict(cfg.get(cfg.languageProfiles))
+        profiles[self.profile] = dict(density=self.slider.value(), original=self.original.isChecked(),
+                                      mixed=self.mixed.isChecked(), english=self.english.isChecked())
+        cfg.set(cfg.languageProfiles, profiles)
+
+    def load_profile(self, code):
+        if self.density_used is not None and self.profile == (code or "auto"):
+            return
+        self.workspace.persist()
+        self.profile = code or "auto"
+        self.generation += 1
+        self.preview = None
+        self.problem = ""
+        self.offset = 0
+        for cache in (self.modules, self.words, self.pending, self.selections, self.rendered):
+            cache.clear()
+        # The old global values seed new profiles, preserving 0.8.0 preferences.
+        values = cfg.get(cfg.languageProfiles).get(self.profile, {})
+        if not isinstance(values, dict):
+            values = {}
+        density = values.get("density")
+        if type(density) is not int or not 0 <= density <= 100:
+            density = cfg.get(cfg.density)
+        flags = []
+        for name, item in zip(("original", "mixed", "english"), self.options.values()):
+            flag = values.get(name)
+            flags.append(flag if isinstance(flag, bool) else cfg.get(item))
+        if not any(flags):
+            flags[1] = True
+        for button, flag in zip(self.options, flags):
+            button.blockSignals(True)
+            button.setChecked(flag)
+            button.blockSignals(False)
+        self.slider.blockSignals(True)
+        self.slider.setValue(density)
+        self.slider.blockSignals(False)
+        self.workspace.restore_profile(self.profile)
+        self._density(density)
+        self.englishChanged.emit(self.active and self.english.isChecked() and self.supported)
+
+    def _cable_help(self):
+        from qfluentwidgets import MessageBox
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        box = MessageBox(self.tr("Set up buffered audio"), self.tr(
+            "1. Install VB-CABLE from VB-Audio if missing. Restart Windows if prompted.\n\n"
+            "2. Set CABLE Input, CABLE Output and your headphones to 48 kHz stereo. "
+            "Leave Windows Listen to this device off.\n\n"
+            "3. Choose your headphones here. Enable automatic switching or send your audio app "
+            "to CABLE Input manually.\n\n"
+            "4. Enable Synchronized, then press Start. Stop restores automatic routing. "
+            "After connecting a device, toggle Buffered audio to refresh the list."), self.window())
+        box.yesButton.setText(self.tr("Open VB-Audio"))
+        box.cancelButton.setText(self.tr("Close"))
+        if box.exec():
+            QDesktopServices.openUrl(QUrl("https://vb-audio.com/Cable/"))
+
+    def set_calibration(self, seconds, warning=""):
+        self.sync_seconds = seconds
+        self.sync_warning = warning
+        if self.sync.isChecked():
+            self.delay.setItemText(self.delay.count() - 1, f"{seconds:.1f} s")
+        self.refresh()
+
+    def _sync_changed(self, enabled):
+        cfg.set(cfg.synchronized, enabled)
+        if enabled:
+            self._manual_delay = self.delay.currentIndex()
+            self.delay.addItem(f"{self.sync_seconds:.1f} s", userData=self.sync_seconds * 1000)
+            self.delay.setCurrentIndex(self.delay.count() - 1)
+        else:
+            self.delay.setCurrentIndex(self._manual_delay)
+            self.delay.removeItem(self.delay.count() - 1)
+        self.delay.setEnabled(not enabled)
+        self.refresh()
+
+    def _auto_changed(self, checked):
+        cfg.set(cfg.autoRoute, checked)
+        self.refresh()
+
+    def set_session_buffer(self, enabled):
+        """Reflect an already running session without replacing the next Start preference."""
+        if self.buffer.isChecked() != enabled:
+            self.buffer.blockSignals(True)
+            self.buffer.setChecked(enabled)
+            self.buffer.blockSignals(False)
+            self._buffer_changed(enabled, persist=False)
+
+    def _buffer_changed(self, enabled, persist=True):
+        self.routing.setVisible(enabled)
+        self.auto_route.setVisible(enabled)
+        if persist:
+            cfg.set(cfg.buffered, enabled)
+        if self.active:
+            self.live.source_btn.setVisible(not enabled)
+        if enabled:
+            saved = cfg.get(cfg.outputName)
+            self.output.blockSignals(True)
+            self.output.clear()
+            self.output.setPlaceholderText(self.tr("Select playback device"))
+            try:
+                names = available_outputs()
+                for name in names:
+                    self.output.addItem(name)
+                if saved:
+                    self.output.setCurrentIndex(names.index(saved) if saved in names else -1)
+                elif names:
+                    self.output.setCurrentIndex(0)
+                    self._save_output(0)
+            except Exception as exc:
+                self.output.setToolTip(str(exc))
+            finally:
+                self.output.blockSignals(False)
+        self.refresh()
+
+    def route(self):
+        if self.active and self.buffer.isChecked():
+            if self.output.currentIndex() < 0:
+                raise ValueError(self.tr("Select a connected playback device before starting."))
+            return Route(self.output.currentText(), self.delay.currentData(), self.lead.currentData(),
+                         self.auto_route.isChecked(), synchronized=self.sync.isChecked(),
+                         sync_seconds=self.sync_seconds)
+        return None
+
+    def _style(self, *_):
+        self.workspace.theme()
+
+    def _density(self, value):
+        if self.density_used != value:
+            self.density_used = value
+            self.selections.clear()
+            self.rendered.clear()
+        self._save_profile()
+        self.amount.setText(self.tr("Density {n}%").format(n=value))
+        self.refresh()
+
+    def _options_changed(self, _):
+        if not any(b.isChecked() for b in self.options):
+            self.sender().setChecked(True)
+            return
+        self._save_profile()
+        self.workspace.reconcile()
+        self.problem = ""
+        self.englishChanged.emit(self.active and self.english.isChecked() and self.supported)
+        self.refresh()
+
+    def activate(self, active, supported=True):
+        self.active, self.supported = active, supported
+        self.englishChanged.emit(active and self.english.isChecked() and supported)
+        self.refresh()
+
+    def _freeze(self, held):
+        self.freeze.setText(self.tr("Resume") if held else self.tr("Freeze text"))
+        self.refresh()
+
+    def _module(self, key, text):
+        if key in self.modules:
+            return resolve(self.modules[key], text) if self.modules[key] else None
+        return resolve(self.profile, text)
+
+    def _preview_line(self, key, text):
+        """Only one provisional lookup at a time. A completion schedules the latest revision."""
+        module = self._module(key, text)
+        if not (self.active and text and self.slider.value() and not self.problem and module):
+            return text
+        previous, entries = "", []
+        if self.preview and self.preview[0] == key:
+            _, previous, entries = self.preview
+        if previous != text and not self.preview_busy:
+            self.preview_busy = True
+            generation = self.generation
+
+            def done(result):
+                self.preview_busy = False
+                current = self.live.captions
+                if generation == self.generation and current.final_count + 1 == key and current.partial.startswith(text):
+                    self.preview = (key, text, result)
+                self.refresh()
+
+            def failed(_):
+                self.preview_busy = False
+                if generation == self.generation:
+                    self.problem = self.tr("Dictionary unavailable. Showing original captions.")
+                self.refresh()
+
+            run_async(lambda: analyze(text, module.code), done, self, failed)
+        if previous == text:
+            return self._select(key, text, entries, self.offset)
+        return module.carry(text, self.selections.get(key))
+
+    @staticmethod
+    def _eligible(module, entries):
+        if hasattr(module, "word_key"):
+            hidden = cfg.get(cfg.exclusions).get(module.code, {})
+            if hidden:
+                entries = [e for e in entries if not hidden.get(module.word_key(e[0]), 0) & 1]
+        if not getattr(module, "vocabulary_choices", None):
+            return entries
+        return module.filter_entries(entries, cfg.get(cfg.vocabulary).get(module.code))
+
+    def _store_entries(self, key, module, entries):
+        # Retain the raw analysis so a filter change requires no new dictionary queries.
+        self.words[key] = (self.offset, entries)
+        self.offset += len(self._eligible(module, entries))
+
+    def set_vocabulary(self, code, choice):
+        cfg.set(cfg.vocabulary, {**cfg.get(cfg.vocabulary), code: choice})
+        self.reselect(code)
+
+    def set_exclusion(self, code, key, mask):
+        saved = dict(cfg.get(cfg.exclusions))
+        words = dict(saved.get(code, {}))
+        before = words.get(key, 0)
+        if key is None:
+            words.clear()
+        elif mask:
+            words[key] = mask
+        else:
+            words.pop(key, None)
+        if words:
+            saved[code] = words
+        else:
+            saved.pop(code, None)
+        cfg.set(cfg.exclusions, saved)
+        if key is None or (before ^ mask) & 1:
+            self.reselect(code)
+        self.workspace.draw()
+
+    def reselect(self, code):
+        if self.profile not in ("auto", code):
+            return
+        self.offset = 0
+        self.selections.clear()
+        self.rendered.clear()
+        source = self.live.captions
+        for key in sorted(self.words):
+            if self._current(key):
+                text = source.finals[key - source.final_count - 1]
+                self._store_entries(key, self._module(key, text), self.words[key][1])
+        self.refresh()
+
+    def _select(self, key, text, entries, offset, english=""):
+        module = self._module(key, text)
+        if not module:
+            return text
+        history = {n: line for n, line in self.selections.items()
+                   if self.modules.get(n, module.code) == module.code}
+        line = module.render(text, self._eligible(module, entries), self.slider.value(), offset, english, history, key)
+        self.selections[key] = line
+        return line
+
+    def _lookup(self, key, text):
+        if key in self.words or key in self.pending or len(self.pending) >= 3 or self.problem:
+            return
+        module = self._module(key, text)
+        if not module:
+            return
+        generation = self.generation
+        self.pending[key] = None
+
+        def commit(entries):
+            # Advance density only once per final, in speech order even if workers race.
+            self.pending[key] = (module, entries)
+            while self.pending:
+                first = next(iter(self.pending))
+                if self.pending[first] is None:
+                    break
+                provider, result = self.pending.pop(first)
+                if self._current(first):
+                    self._store_entries(first, provider, result)
+
+        if self.preview and self.preview[:2] == (key, text):
+            commit(self.preview[2])
+            return
+
+        def done(entries):
+            if generation == self.generation and key in self.pending:
+                commit(entries)
+                self.refresh()
+
+        def failed(_):
+            if generation != self.generation or key not in self.pending:
+                return
+            commit([])
+            self.problem = self.tr("Dictionary unavailable. Showing original captions.")
+            self.refresh()
+
+        run_async(lambda: analyze(text, module.code), done, self, failed)
+
+    def _current(self, key):
+        source = self.live.captions
+        return source.final_count - min(20, len(source.finals)) < key <= source.final_count
+
+    def translate_audio(self, backend, audio, language, text):
+        source = self.live.captions
+        if not (self.active and self.english.isChecked() and self.supported and source.finals
+                and source.finals[-1] == text):
+            return
+        self.prepare_english(backend, audio, language, {"key": source.final_count})
+
+    def stage_phrase(self, ticket):
+        """Populate both feeds before the source caption triggers a redraw."""
+        key = self.live.captions.final_count + 1
+        if "text" in ticket:
+            self.translations[key] = ticket["text"]
+        if "language" in ticket:
+            self.modules[key] = ticket["language"]
+        if "entries" in ticket:
+            entries = ticket["entries"]
+            self._store_entries(key, MODULES.get(ticket.get("language") or self.profile), entries)
+
+    def present_english(self, ticket):
+        """Bind the result to the caption only once its playback deadline arrives."""
+        ticket["key"] = self.live.captions.final_count
+        if ticket.get("original") and self.live.captions.finals:
+            ticket["text"] = self.live.captions.finals[-1]
+        if "text" in ticket and self._current(ticket["key"]):
+            self.translations[ticket["key"]] = ticket["text"]
+            self.refresh()
+
+    def prepare_english(self, backend, audio, language, ticket):
+        if not (self.active and self.english.isChecked() and self.supported):
+            return
+        if language == "en":
+            if "key" in ticket:
+                self.translations[ticket["key"]] = self.live.captions.finals[-1]
+                self.refresh()
+            else:
+                ticket["original"] = True
+            return
+        if self.busy:
+            return  # Never queue a backlog of audio.
+        self.busy = True
+        self.refresh()
+
+        def done(result):
+            self.busy = False
+            ticket["text"] = result
+            if "key" in ticket and self._current(ticket["key"]):
+                self.translations[ticket["key"]] = result
+            self.refresh()
+
+        run_async(lambda: backend.transcribe(audio, language or None, None, True, True).text,
+                  done, self, lambda _: done(""))
+
+    def refresh(self):
+        source = self.live.captions
+        has_text = bool(source.finals or source.partial)
+        if not has_text:
+            self.preview = None
+            self.pending.clear()
+            self.modules.clear()
+            self.workspace.definition = None
+            self.words.clear()
+            self.translations.clear()
+            self.offset = 0
+            self.selections.clear()
+            self.rendered.clear()
+            self.freeze.setChecked(False)
+        self.freeze.setEnabled(has_text)
+        specialized = self.profile == "auto" or self.profile in MODULES
+        self.slider.setEnabled(self.mixed.isChecked() and specialized)
+        show_en = self.english.isChecked() and self.supported
+        if self.freeze.isChecked():
+            hint = self.tr("Text frozen. The overlay continues updating.")
+        elif self.english.isChecked() and not self.supported:
+            hint = self.tr("This model does not support English translation. Choose Whisper Base or Large V3.")
+        elif self.problem:
+            hint = self.problem
+        elif self.buffer.isChecked() and not self.output.count():
+            hint = self.tr("Open Settings → Audio for VB-CABLE and 48 kHz stereo instructions, then toggle Buffered audio again.")
+        elif self.buffer.isChecked() and self.output.currentIndex() < 0:
+            hint = self.tr("Saved playback device unavailable. Select a connected output.")
+        elif self.buffer.isChecked() and self.auto_route.isChecked():
+            hint = self.tr("Apps using the Windows default output will be delayed. Stop to restore playback.")
+        elif self.buffer.isChecked():
+            hint = self.tr("Manual routing: select CABLE Input in your audio app and restore its output afterward.")
+        elif show_en:
+            hint = self.tr("Translating…") if self.busy else self.tr("English updates after each completed phrase.")
+        else:
+            hint = (self.tr("Highlighted words are suggested meanings.") if specialized else
+                    self.tr("No inline dictionary for this language. Original captions and English are available."))
+        if self.buffer.isChecked() and self.sync.isChecked():
+            hint = (self.sync_warning + self.tr("Synchronized • {n} s buffer • 7 s maximum phrase. ")
+                    .format(n=self.sync_seconds) + hint)
+        self.hint.setText(hint)
+        audio = "Live"
+        if self.buffer.isChecked():
+            audio = f"Synced · {self.sync_seconds:g} s" if self.sync.isChecked() else "Buffered"
+        self.audio_status.setText(audio)
+        self.audio_status.setToolTip("Audio settings · " + hint)
+        for n in list(self.modules):
+            if n <= source.final_count - len(source.finals):
+                del self.modules[n]
+        for cache in (self.words, self.translations, self.rendered):
+            for key in list(cache):
+                if not self._current(key):
+                    del cache[key]
+        for key in list(self.selections):
+            if not self._current(key) and not (source.partial and key == source.final_count + 1):
+                del self.selections[key]
+        mixed_lines, english_lines = [], []
+        texts = list(source.finals)[-20:]
+        for i, text in enumerate(texts):
+            key = source.final_count - len(texts) + 1 + i
+            if key in self.modules:
+                text = SourceLine(text, self.modules[key])
+                texts[i] = text
+            english = self.translations.get(key, "") if show_en else ""
+            if self.mixed.isChecked():
+                if self.active and self.slider.value() and key == source.final_count:
+                    self._lookup(key, text)
+                offset, entries = self.words.get(key, (0, []))
+                signature = (self.slider.value(), english, len(entries))
+                if key not in self.rendered or self.rendered[key][0] != signature:
+                    module = self._module(key, text)
+                    if key in self.words:
+                        line = self._select(key, text, entries, offset, english)
+                    elif module:
+                        line = module.carry(text, self.selections.get(key))
+                    else:
+                        line = text
+                    self.rendered[key] = (signature, line)
+                mixed = self.rendered[key][1]
+                if isinstance(mixed, StudyLine):
+                    mixed.source = text
+                elif mixed == text:
+                    mixed = text
+                mixed_lines.append(mixed)
+            if english:
+                english_lines.append(english)
+        partial = self._preview_line(source.final_count + 1, source.partial) if self.mixed.isChecked() else ""
+        for model in (self.overlay, self.display):
+            if model is self.display and self.freeze.isChecked():
+                continue
+            feeds = []
+            if self.original.isChecked() or not (show_en or self.mixed.isChecked()):
+                feeds.append((self.tr("Original"), model.original, texts, source.partial))
+            if self.mixed.isChecked():
+                feeds.append((self.tr("Immersion"), model.mixed, mixed_lines, partial))
+            if show_en:
+                feeds.append((self.tr("English"), model.english, english_lines, ""))
+            model.publish(feeds)

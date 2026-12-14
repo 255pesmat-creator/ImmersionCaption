@@ -1,0 +1,59 @@
+"""Discover trusted language packs next to the application."""
+import importlib
+import json
+import logging
+from pathlib import Path
+
+from . import packs
+from .pack_store import CATALOG
+from .contracts import LanguageModule
+
+
+def discover():
+    modules = {}
+    manifests = {p.parent.name: p for p in Path(packs.__path__[0]).glob("*/pack.json")}
+    for release in CATALOG:
+        try:
+            release.cleanup()
+        except OSError:
+            logging.getLogger(__name__).exception("Pack removal failed")
+        if release.component:
+            continue
+        if release.disabled:
+            manifests.pop(release.code, None)
+        elif release.folder.is_dir():
+            manifests[release.code] = release.folder / "pack.json"
+    for manifest in sorted(manifests.values()):
+        try:
+            meta = json.loads(manifest.read_text("utf8"))
+            code = meta["code"]
+            if not code.isidentifier() or code != manifest.parent.name or meta["api"] != 1:
+                raise ValueError("Incompatible pack")
+            packs.__path__.insert(0, str(manifest.parent.parent))
+            try:
+                module = importlib.import_module(f"{packs.__name__}.{code}").module
+            finally:
+                packs.__path__.pop(0)
+            if module.code != code or not all(callable(getattr(module, k, None))
+                                              for k in ("matches", "lookup", "analyze", "render", "carry")):
+                raise ValueError("Incomplete language API")
+            modules[code] = module
+        except Exception:
+            logging.getLogger(__name__).exception("Skipping language pack %s", manifest)
+    return modules
+
+
+MODULES: dict[str, LanguageModule] = discover()
+
+
+def resolve(language, text):
+    if language and language != "auto":
+        module = MODULES.get(language)
+        return module if module and module.matches(text, automatic=False) else None
+    candidates = [m for m in MODULES.values() if m.matches(text, automatic=True)]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def analyze(text, language):
+    module = resolve(language, text)
+    return module.analyze(text) if module else []

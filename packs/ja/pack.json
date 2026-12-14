@@ -1,0 +1,13 @@
+{
+  "code": "ja",
+  "name": "Japanese",
+  "api": 1,
+  "version": "1.5.0",
+  "dependencies": [
+    "sudachipy",
+    "sudachidict_small"
+  ],
+  "dictionaries": [
+    "jmdict.sqlite3"
+  ]
+}
