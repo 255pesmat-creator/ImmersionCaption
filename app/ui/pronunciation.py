@@ -7,6 +7,7 @@ from qfluentwidgets import CaptionLabel, CheckBox, PushButton, Slider, TitleLabe
 
 from ..config import cfg
 from ..immersion.languages import MODULES
+from ..immersion.pack_store import component_folder
 from ..audio.pronunciation import play, MISSING_VOICE
 from ..paths import local_data_dir
 from .async_utils import run_async
@@ -27,6 +28,10 @@ class ListenButton(PushButton):
         self.hide()
 
     def bind(self, entry):
+        if self.entry != entry and self.isEnabled():
+            self.setText("▶  Listen")
+        if self.entry != entry:
+            self.setToolTip("")
         self.entry = entry
         self.refresh()
 
@@ -47,7 +52,13 @@ class ListenButton(PushButton):
         self.requested = (entry.language, provider.component)
         self.setEnabled(False)
         self.setText("Playing…")
-        run_async(lambda: play(provider, entry, settings, output), self.finish, self, self.finish)
+        reasons = []
+        def done(source):
+            self.finish()
+            if source and self.entry == entry:
+                self.setText(f"▶  Listen · {source}")
+                self.setToolTip(" ".join(reasons) if reasons else source)
+        run_async(lambda: play(provider, entry, settings, output, reasons), done, self, self.finish)
 
     def finish(self, error=None):
         self.setEnabled(True)
@@ -65,8 +76,18 @@ def add_controls(section, module, parent):
         cfg.set(cfg.pronunciation, {**cfg.get(cfg.pronunciation), code: {**options(code), key: value}})
 
     section.addWidget(TitleLabel("Pronunciation", parent))
-    section.addWidget(CaptionLabel(module.pronunciation.name, parent))
+    status = CaptionLabel(parent)
+    status.setWordWrap(True)
+    section.addWidget(status)
+    download = PushButton("Pack downloads", parent)
+    download.clicked.connect(lambda: parent.select("Pack downloads"))
+    section.addWidget(download, 0, Qt.AlignLeft)
+    info = CaptionLabel("Personal recordings play first, followed by native clips with the same reading. "
+                        "The offline voice fills gaps. Hover over Listen after playback to see why.", parent)
+    info.setWordWrap(True)
+    section.addWidget(info)
     for key, title, default in (("enabled", "Show Listen in previews and the dictionary", True),
+                                ("native", "Use native speakers before synthesized speech", True),
                                 ("slow", "Slow down synthesized speech", False),
                                 ("recordings", "Prefer my local recordings when available", True)):
         box = CheckBox(title, parent)
@@ -81,7 +102,7 @@ def add_controls(section, module, parent):
     slider.valueChanged.connect(lambda v: save("volume", v))
     section.addWidget(label)
     section.addWidget(slider)
-    note = CaptionLabel("Manage the voice in Languages. For a recorded example, add a short 16-bit PCM WAV named "
+    note = CaptionLabel("For a recorded example, add a short 16-bit PCM WAV named "
                         + module.pronunciation.example + " to your recordings folder.", parent)
     note.setWordWrap(True)
     section.addWidget(note)
@@ -92,5 +113,23 @@ def add_controls(section, module, parent):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     button = PushButton("Open recordings folder", parent)
+    credits = PushButton("Native recording credits", parent)
+    def show_credits():
+        folder = component_folder(code, "recordings")
+        if folder:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder / "CREDITS.txt")))
+    credits.clicked.connect(show_credits)
+    section.addWidget(credits, 0, Qt.AlignLeft)
+
+    def refresh():
+        library = component_folder(code, "recordings")
+        voice = component_folder(code, module.pronunciation.component)
+        status.setText("Native recordings • " + ("Available" if library else "Missing or disabled")
+                       + "\n" + module.pronunciation.name + " • " + ("Available" if voice else "Missing or disabled"))
+        credits.setVisible(bool(library and (library / "CREDITS.txt").is_file()))
+    refresh()
+    parent.downloads.changed.connect(refresh)
+    for panel in parent.release_panels:
+        panel.toggle.clicked.connect(refresh)
     button.clicked.connect(show_folder)
     section.addWidget(button, 0, Qt.AlignLeft)

@@ -50,10 +50,12 @@ def source_for(item, source=""):
     if getattr(sys, "frozen", False):
         folders.append(root.parent)
     else:
-        folders.extend([root / "dist/v0.9.1", root / "dist/v0.9.0"])
+        folders.extend([root / "dist/v0.13.3", root / "dist/v0.9.1", root / "dist/v0.9.0"])
     for folder in folders:
         if (folder / item.filename).is_file():
             return folder / item.filename
+    if item.origin:
+        return check_url(item.origin)
     host = release_host()
     return check_url(host + "/" + item.filename) if host else None
 
@@ -68,6 +70,8 @@ class Release:
 
     filename: str = ""
     size: int = 0
+    origin: str = ""
+    importer: object = None
 
     @property
     def root(self):
@@ -123,24 +127,27 @@ class Release:
             if digest.hexdigest() != self.digest:
                 raise ValueError(f"Choose the verified {self.name} {self.version} ZIP supplied with this release.")
             stage = Path(work) / "stage"
-            with zipfile.ZipFile(archive) as z:
-                for path in z.namelist():
-                    if not path.startswith(self.prefix + "/") or ".." in path.split("/") or chr(92) in path or ":" in path:
-                        raise ValueError("Invalid pack layout")
-                total = sum(i.file_size for i in z.infolist()) or 1
-                written = 0
-                for member in z.infolist():
-                    check()
-                    if member.is_dir():
-                        continue
-                    target = stage / member.filename
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with z.open(member) as src, target.open("xb") as dst:
-                        for data in iter(lambda: src.read(256 * 1024), b""):
-                            check()
-                            dst.write(data)
-                            written += len(data)
-                            progress(75 + int(24 * written / total))
+            if self.importer:
+                self.importer(archive, stage / self.prefix, check, progress)
+            else:
+                with zipfile.ZipFile(archive) as z:
+                    for path in z.namelist():
+                        if not path.startswith(self.prefix + "/") or ".." in path.split("/") or chr(92) in path or ":" in path:
+                            raise ValueError("Invalid pack layout")
+                    total = sum(i.file_size for i in z.infolist()) or 1
+                    written = 0
+                    for member in z.infolist():
+                        check()
+                        if member.is_dir():
+                            continue
+                        target = stage / member.filename
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        with z.open(member) as src, target.open("xb") as dst:
+                            for data in iter(lambda: src.read(256 * 1024), b""):
+                                check()
+                                dst.write(data)
+                                written += len(data)
+                                progress(75 + int(24 * written / total))
             folder = stage / self.prefix
             if not self.component:
                 meta = json.loads((folder / "pack.json").read_text("utf8"))
@@ -169,16 +176,58 @@ class Release:
                 self.pending().unlink(missing_ok=True)
 
 
+def import_kanji_alive(archive, folder, check, progress):
+    import gzip
+    import sqlite3
+    from contextlib import closing
+
+    index = Path(__file__).resolve().parents[1] / "assets/kanji_alive.json.gz"
+    rows = json.loads(gzip.decompress(index.read_bytes()))
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(archive) as z, closing(sqlite3.connect(folder / "recordings.sqlite3")) as db:
+        db.execute("PRAGMA user_version=2")
+        db.execute("CREATE TABLE clips(word TEXT, reading TEXT, source TEXT, audio BLOB, "
+                   "PRIMARY KEY(word, reading)) WITHOUT ROWID")
+        for i, (word, reading, key) in enumerate(rows):
+            check()
+            if i % 100 == 0:
+                progress(75 + int(24 * i / len(rows)))
+            db.execute("INSERT INTO clips VALUES(?,?,?,?)", (word, reading, key, z.read("audio-opus/" + key)))
+        db.commit()
+    (folder / "CREDITS.txt").write_text("""Kanji alive • Japanese word recordings and index
+https://kanjialive.com/
+https://github.com/kanjialive/kanji-data-media/tree/e1e24d39fc43e839948a8c7e99743b0994dedad5
+https://media.kanjialive.com/examples_audio/audio-opus.zip
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Selected and indexed by spelling and reading. Clips are trimmed and normalized during playback.
+""", "utf8")
+
+
 CATALOG = (
-    Release("ja", "Japanese", "1.5.0", "8888f72bc99714d8f1928ca8605565f6bd7424c0a53801cf7433d09cfdfff403",
-            filename="ImmersionCaption-0.9.0-Japanese-1.5.0.zip", size=71056394),
+    Release("ja", "Japanese", "1.5.1", "501c76b08435c63d63b32ea8de71d9892ab950b5f076252968a158dc212da3d4",
+            filename="ImmersionCaption-0.13.3-Japanese-1.5.1.zip", size=66469938,
+            origin="https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.13.3-alpha/ImmersionCaption-0.13.3-Japanese-1.5.1.zip"),
     Release("ja", "Japanese voice · Mei", "1.0", "2c9dbabb928be69f1b230435cf8eb972786db30e041773a45d932035595e3dfe",
             "voice", "ImmersionCaption-0.9.0-Mei-1.0.zip", 27373812),
+    Release("ja", "Japanese native recordings · Kanji alive", "1.0",
+            "b3ee4c740d73fa3e97bef85fe3346b30687699e97d36868d5939b6f4ee6338ef",
+            "recordings", "audio-opus.zip", 68687036,
+            "https://media.kanjialive.com/examples_audio/audio-opus.zip", import_kanji_alive),
 )
 
 
 def component_folder(code, component):
+    if not component or not code.isidentifier() or not component.isidentifier():
+        return None
     for item in CATALOG:
-        if component and (item.code, item.component) == (code, component) and not item.disabled and item.available_folder().is_dir():
-            return item.available_folder()
+        if (item.code, item.component) == (code, component):
+            if not item.disabled and item.available_folder().is_dir():
+                return item.available_folder()
+            return None
+    # Local data-only libraries can be used without a published pack release.
+    if component == "recordings":
+        folder = app_dir() / "components" / code / component
+        if folder.is_dir():
+            return folder
     return None

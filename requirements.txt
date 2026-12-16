@@ -50,3 +50,9 @@ pypinyin==0.55.0
 # Packaging (only needed to build the .exe; 6.22 is the tested version).
 pyinstaller>=6.22
 pyinstaller-hooks-contrib>=2026.7
+
+# Decode optional native Opus clips on demand.
+soundfile==0.13.1
+
+# Loaded only for offline deck file export.
+genanki==0.13.1

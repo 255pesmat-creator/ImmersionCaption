@@ -36,6 +36,7 @@ def delay_for(seconds):
 def measure(backend):
     import numpy as np
     from ..immersion.languages import MODULES
+    from ..config import native
     from ..paths import resource_dir
     # Synthetic speech, 16 kHz mono PCM. The package deliberately omits FFmpeg.
     sample = resource_dir() / "assets" / "calibration-ja.pcm"
@@ -48,7 +49,7 @@ def measure(backend):
     if not text:
         raise ValueError("Empty Japanese sample")
     start = time.perf_counter()
-    en = backend.transcribe(audio, "ja", None, True, True).text
+    en = native.translate(backend, audio, "ja")
     english = time.perf_counter() - start
     start = time.perf_counter()
     try:
@@ -78,6 +79,7 @@ def calibrated_cost(backend, model_id, device, force=False):
     from .hardware import nvidia_gpu
     gpu = nvidia_gpu() if device == "cuda" else None
     from ..immersion.languages import MODULES
+    from ..config import native
     key = (2, tuple(MODULES), model_id, device, backend.compute_type, ctranslate2.__version__,
            gpu.name if gpu else os.getenv("PROCESSOR_IDENTIFIER"), os.cpu_count())
     folder = local_data_dir() / "calibration"

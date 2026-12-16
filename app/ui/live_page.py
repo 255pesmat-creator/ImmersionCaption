@@ -25,7 +25,7 @@ from qfluentwidgets import (
 )
 
 from ..audio.capture import CaptureSelection
-from ..config import cfg
+from ..config import cfg, native
 from ..i18n import language_label
 from ..models.catalog import ModelInfo, get_model, load_catalog
 from ..models.storage import is_downloaded
@@ -122,7 +122,7 @@ class LivePage(QWidget):
         self.lang_combo.installEventFilter(ToolTipFilter(self.lang_combo))
         bar2.addWidget(self.lang_combo)
         bar2.addSpacing(12)
-        self.translate_btn = TogglePushButton(FluentIcon.LANGUAGE, self.tr("Translate to English"), self)
+        self.translate_btn = TogglePushButton(FluentIcon.LANGUAGE, self.tr(f"Translate to {native.name}"), self)
         self.translate_btn.setChecked(cfg.get(cfg.translate))
         self.translate_btn.installEventFilter(ToolTipFilter(self.translate_btn))
         self.translate_btn.toggled.connect(self.translateToggled)
@@ -188,6 +188,8 @@ class LivePage(QWidget):
         if QColor(cfg.get(cfg.partialColor)) != QColor(cfg.partialColor.defaultValue):
             partial = QColor(cfg.get(cfg.partialColor))
         self.view.set_style(font, final, partial)
+        if hasattr(self, "words"):
+            self.words.draw()
 
     # -- models -------------------------------------------------------------
     def refresh_models(self) -> None:
@@ -199,7 +201,7 @@ class LivePage(QWidget):
         from ..asr.calibration import PRESETS
         for m in load_catalog():
             if not cfg.get(cfg.advancedModels) and m.id not in PRESETS and m.id not in (
-                    cfg.get(cfg.modelId), cfg.get(cfg.defaultModel)):
+                    cfg.get(cfg.modelId), cfg.get(cfg.defaultModel), cfg.get(cfg.livePrevious), cfg.get(cfg.liveDefault)):
                 continue
             # Models that aren't downloaded are grayed out; picking one offers to download it.
             self.model_combo.addItem(f"{m.name}  ·  {format_size(m.size_mb)}")
@@ -273,8 +275,8 @@ class LivePage(QWidget):
         self.languageChanged.emit(current)
 
     def _update_translate_tip(self, info: ModelInfo | None) -> None:
-        tip = self.tr("Write the captions in English, whatever language is spoken")
-        if info is not None and not info.translate:
+        tip = self.tr(f"Write the captions in {native.name}, whatever language is spoken")
+        if info is not None and not native.supports(info):
             tip += "\n" + self.tr("{model} wasn't trained to translate. Whisper large-v3, large-v2 or medium "
                                    "translate best.").format(model=info.name)
         self.translate_btn.setToolTip(tip)

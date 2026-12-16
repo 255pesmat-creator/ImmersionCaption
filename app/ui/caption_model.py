@@ -11,10 +11,13 @@ from PySide6.QtGui import QColor
 
 class CaptionModel(QObject):
     changed = Signal()
+    cleared = Signal()
 
     def __init__(self, max_lines: int = 200, parent=None):
         super().__init__(parent)
         self.finals: collections.deque[str] = collections.deque(maxlen=max_lines)
+        self.review_key = None
+        self.spans = {}  # Same final_count keys as translations and vocabulary.
         self.partial = ""
         self.partial_stable = ""
         self.final_count = 0  # finals added so far (the deque only keeps the newest)
@@ -27,25 +30,43 @@ class CaptionModel(QObject):
         self.partial_stable = stable
         self.changed.emit()
 
-    def add_final(self, text: str) -> None:
+    def add_final(self, text: str, start=None, end=None) -> None:
         if text:
             self.finals.append(text)
             self.final_count += 1
+            if start is not None and end is not None:
+                self.spans[self.final_count] = (start, end)
+            self.spans.pop(self.final_count - len(self.finals), None)
         self.partial = ""
         self.partial_stable = ""
         self.changed.emit()
 
     def clear(self) -> None:
         self.finals.clear()
+        self.spans.clear()
+        self.cleared.emit()
+        self.review_key = None
         self.partial = ""
         self.partial_stable = ""
         self.changed.emit()
 
+    def review(self, key):
+        if self.review_key != key:
+            self.review_key = key
+            self.changed.emit()
+
+    def visible(self):
+        lines = list(self.finals)
+        if self.review_key is None:
+            return lines, self.partial, self.final_count
+        count = max(0, len(lines) - (self.final_count - self.review_key))
+        return lines[:count], "", self.review_key
+
     def last_lines(self, n: int) -> tuple[list[str], str]:
         """The newest ``n`` lines: (final lines, partial text). The partial counts as a line."""
-        keep = n - 1 if self.partial else n
-        finals = list(self.finals)[-keep:] if keep > 0 else []
-        return finals, self.partial
+        lines, partial, _ = self.visible()
+        keep = n - 1 if partial else n
+        return lines[-keep:] if keep > 0 else [], partial
 
 
 class StudyFeeds(QObject):

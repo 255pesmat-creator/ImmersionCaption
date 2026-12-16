@@ -5,7 +5,7 @@ from .kana import KANA
 
 OPTIONS = {
     "title": "Furigana",
-    "enabled": ("Enable furigana", False),
+    "enabled": ("Enable furigana", True),
     "script": ("Reading system", "Hiragana", ("Hiragana", "Katakana", "Rōmaji")),
     "size": ("Reading size", 50, 30, 90),
     "opacity": ("Reading opacity", 85, 10, 100),

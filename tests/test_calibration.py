@@ -75,18 +75,19 @@ try:
     assert len(w.live._model_ids)>4
     with patch.object(w,'download_model') as download:
         w._apply_setup(d.choices())
-        download.assert_called_once_with('whisper-base')
+        download.assert_called_once_with('whisper-base', study=True)
     s=w.immersion
     s.sync.click()
     s.set_calibration(11)
     assert s.delay.currentText()=='11.0 s',s.delay.currentText()
     s.sync.click()
     assert s.delay.currentData()==2000
+    w._loading_study=True
     w._testing=w.controller.model_id='whisper-large-v3'
     w.controller.device='cpu'
     with patch.object(w,'download_model') as download:
         w._on_calibrated('whisper-large-v3','cpu',dict(asr=6.5,english=6.,lookup=.01))
-        download.assert_called_once_with('whisper-base')
+        download.assert_called_once_with('whisper-base', study=True)
 finally:
     w.close()
 """

@@ -83,6 +83,10 @@ def setup_cuda_dlls(refresh: bool = False) -> list[str]:
     _done = True
     # Number CUDA's devices in PCI order, as NVML lists them, so the GPU the app picks (hardware.nvidia_gpu) is
     # the one CTranslate2 runs on. (Before any CUDA call; a user's own setting is kept.)
+    # CT2 4.6.2 on Windows can abort during GPU model destruction after file
+    # transcription. Use its CUB cache unless the process specifies an allocator.
+    if os.name == "nt":
+        os.environ.setdefault("CT2_CUDA_ALLOCATOR", "cub_caching")
     os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
     if _complete:
         return _added  # a set is already loaded into this process; keep using it

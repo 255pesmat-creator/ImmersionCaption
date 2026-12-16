@@ -187,6 +187,17 @@ class TranslateTests(unittest.TestCase):
         st._utt = _Utterance(start_pos=0, frames=[np.zeros(FRAME, np.float32)] * n, probs=[0.9] * n, decoded_samples=1)
         return st._finalize(force=True)
 
+    def test_forced_cut_preserves_base_prompt_without_inventing_a_reply(self):
+        backend = FakeBackend("明日は映画を見ます。", "明日は映画を見ます。")
+        st = self.transcriber(backend, language="ja", base_prompt="映画館")
+        n = 7 * 16000 // FRAME
+        st._utt = _Utterance(start_pos=0, frames=[np.zeros(FRAME, np.float32)] * n, probs=[.9]*n)
+        first = st._split_long_utterance()[0]
+        second = st._finalize(force=True)[0]
+        self.assertEqual(first.text, second.text)
+        self.assertEqual(backend.calls[1]["prompt"], "映画館")
+        self.assertEqual(first.end, second.start)
+
     def test_translate_reaches_every_decode(self):
         backend = FakeBackend("Hello there, how are you?", "I'm fine, thanks.")
         st = self.transcriber(backend, translate=True)

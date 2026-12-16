@@ -168,7 +168,13 @@ class DownloadRow(QWidget):
             if item.component and item.code not in MODULES:
                 state += " • Requires the language pack"
         self.get.setText(label)
-        self.info.setText(f"v{item.version}   •   {item.size/1e6:.1f} MB   •   {state}")
+        if current and not item.folder.is_dir() and state == "Up to date":
+            state = "Bundled"
+        if item.origin and self.source == item.origin and not current:
+            from urllib.parse import urlsplit
+            state = "From " + urlsplit(item.origin).hostname + (" • Requires the language pack" if item.code not in MODULES else "")
+        size = "" if current else f"   •   {item.size/1e6:.1f} MB"
+        self.info.setText(f"v{item.version}{size}   •   {state}")
         self.manual.setToolTip(item.filename)
         self.get.setToolTip(item.filename)
 
@@ -241,7 +247,7 @@ class Downloads(QWidget):
             layout.addWidget(row)
             self.rows.append(row)
         layout.addSpacing(10)
-        layout.addWidget(SubtitleLabel("Download source", self))
+        layout.addWidget(SubtitleLabel("Download source override", self))
         self.location = CaptionLabel(self)
         self.location.setWordWrap(True)
         layout.addWidget(self.location)
@@ -258,12 +264,8 @@ class Downloads(QWidget):
     def refresh(self):
         for row in self.rows:
             row.refresh()
-        source = cfg.get(cfg.packSource)
-        if not source:
-            source = next((str(row.source.parent) for row in self.rows if isinstance(row.source, Path)), "")
-            if not source:
-                source = next((row.source.rsplit("/",1)[0] for row in self.rows if isinstance(row.source, str)), "")
-        self.location.setText(source or "No public host yet. Select a release folder, enter a server URL or install from ZIP.")
+        source = cfg.get(cfg.packSource) or "Default • App releases and original recording providers"
+        self.location.setText(source)
 
     def set_source(self, value):
         cfg.set(cfg.packSource, value)

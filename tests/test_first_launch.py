@@ -37,7 +37,7 @@ from app.config import cfg
 from app.immersion.pack_store import CATALOG
 w=Welcome()
 assert not w.updates.isChecked() and not w.mode.currentIndex()
-assert w.selected()==list(CATALOG)
+assert w.selected()==[r for r in CATALOG if r.component != "recordings"]
 w.voice.click()
 assert w.selected()==[CATALOG[0]]
 with patch("app.audio.monitor.available_outputs",return_value=[]):

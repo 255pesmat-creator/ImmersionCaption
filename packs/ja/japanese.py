@@ -58,6 +58,8 @@ if __name__ == "__main__":
 class Japanese:
     from . import pronunciation
     from .furigana import OPTIONS as caption_readings
+    reading_glyph = "あ"
+    reading_tip = "Show pronunciation guides above kanji in Japanese captions."
 
     @staticmethod
     def annotate(text, script):

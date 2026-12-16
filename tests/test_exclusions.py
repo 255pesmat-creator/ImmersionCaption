@@ -70,17 +70,27 @@ try:
         c=browser.textCursor()
         c.setPosition(2)
         point=browser.cursorRect(c).center()
+        def geometry():
+            probe=browser.textCursor()
+            rects=[]
+            for i in range(browser.document().characterCount()):
+                probe.setPosition(i)
+                rects.append(browser.cursorRect(probe))
+            return browser.document().size(), rects
+        before=geometry()
         QCursor.setPos(browser.viewport().mapToGlobal(point))
         QTest.mouseMove(browser.viewport(),point)
-        from PySide6.QtGui import QFont
         assert browser.emphasis and not ws.popup.isVisible()
         a,b,original = browser.emphasis[0]
         c.setPosition(a+1)
-        assert c.charFormat().fontWeight() >= QFont.Bold
-        assert c.charFormat().font().pixelSize() > original.font().pixelSize() > 0
-        assert c.charFormat().background().style() == Qt.NoBrush
+        assert c.charFormat()==original
+        assert before==geometry()
+        selections=browser.extraSelections()
+        assert selections[0].cursor.selectedText()=="movie"
+        assert c.charFormat().background()==original.background()
+        assert selections[0].format.background().style()==Qt.NoBrush
         wait(ws.popup.isVisible)
-        assert not browser.extraSelections() and not cfg.get(cfg.exclusions)
+        assert before==geometry() and not cfg.get(cfg.exclusions)
         checks=ws.popup.checks
         QCursor.setPos(ws.popup.mapToGlobal(ws.popup.rect().center()))
         QTest.mouseClick(checks.translation, Qt.LeftButton)

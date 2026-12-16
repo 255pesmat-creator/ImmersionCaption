@@ -10,6 +10,7 @@ import gc
 from copy import copy
 import logging
 from ..immersion.languages import resolve
+from ..config import native
 import queue
 import time
 from collections import deque
@@ -23,7 +24,8 @@ from ..asr.hardware import gpu_info, realtime_risk, resolve_device
 from ..asr.streaming import StreamingConfig, StreamingTranscriber
 from ..asr.textconv import CHINESE_TRADITIONAL
 from ..audio.capture import CaptureManager, CaptureSelection
-from ..audio.monitor import BufferedCapture, PERIOD
+from ..audio.monitor import BufferedCapture
+from ..audio.media import MediaSource
 from ..models.catalog import ModelInfo, get_model
 from ..models.storage import is_downloaded, model_path, verify
 from .history import HistoryLine, HistorySession, HistoryStore
@@ -44,8 +46,11 @@ MODEL_FAILED = "failed"
 
 class AsrWorker(QThread):
     calibrated = Signal(str, str, object)
+    mediaCaption = Signal(object, object, object)
+    mediaProgress = Signal(object, float, float, bool)
+    playbackStarted = Signal(object)
     scheduled = Signal(object, float, object, object)
-    finalLanguage = Signal(str)
+    finalContext = Signal(object)
     studyAudio = Signal(object, object, str, str)
     partial = Signal(str, str)  # full text, stable prefix
     final = Signal(str, float, float)  # text, start, end (seconds since session start)
@@ -72,6 +77,7 @@ class AsrWorker(QThread):
         self.chinese_output = CHINESE_TRADITIONAL
         self.translate = False  # write English (Whisper's translate task)
         self.study_english = False
+        self.word_timing = False
         self.running = False
         self._last_levels = 0.0
         self._last_drop_notice = 0.0
@@ -118,7 +124,15 @@ class AsrWorker(QThread):
                 self._stop()
                 self.error.emit("buffer", str(exc))
                 return
-        audio, t_end = self.capture.output.pop_all(timeout=0.1)
+        if isinstance(self.capture, MediaSource):
+            if self.segment is not self.capture.segment:
+                self._reset_transcriber()
+            audio, t_end = self.segment.output.pop_all(timeout=0.1)
+            if not audio.size and self.segment.ended and not self.segment.flushed and not self.segment.output.samples:
+                self._flush()
+                self.segment.flushed = True
+        else:
+            audio, t_end = self.capture.output.pop_all(timeout=0.1)
         try:
             events = self.transcriber.process(audio, t_end)
         except OutOfMemory:
@@ -141,6 +155,9 @@ class AsrWorker(QThread):
                 self.error.emit("transcribe_failed", str(exc))
             return
         self._emit_events(events)
+        if isinstance(self.capture, MediaSource) and (audio.size or self.segment.flushed and not self.segment.complete):
+            self.mediaProgress.emit(self.segment, self.transcriber.pos / 16000,
+                                    self.transcriber.finalized_until, self.segment.flushed)
         if isinstance(self.capture, BufferedCapture) and self.capture.route.synchronized:
             self.capture.line.ready_until = self.transcriber.finalized_until
         now = time.monotonic()
@@ -154,18 +171,24 @@ class AsrWorker(QThread):
 
     def _emit_events(self, events) -> None:
         for ev in events:
+            if isinstance(self.capture, MediaSource) and ev.kind in ("partial", "final"):
+                if self.segment.valid and ev.kind == "final" and ev.text:
+                    phrase = self._finish_phrase(ev)
+                    ev.audio = None
+                    self.mediaCaption.emit(self.segment, ev, phrase)
+                continue
             if isinstance(self.capture, BufferedCapture) and ev.kind in ("partial", "final"):
                 cap = self.capture
                 if cap.route.synchronized:
                     if ev.kind == "final" and ev.text:
-                        when = ev.start + cap.play_latency - cap.route.lead_ms / 1000
+                        when = cap.line.caption_deadline(ev.start, ev.end, cap.route.lead_ms)
                         phrase = self._finish_phrase(ev)
                         ev.audio = None
                         self.scheduled.emit(cap.line, when, ev, phrase)
                         self.latency.emit(ev.latency)
                     continue
-                when = ev.end + cap.play_latency - cap.route.lead_ms / 1000
-                backend = copy(self.backend) if ev.audio is not None and self.model and self.model.translate else None
+                when = cap.line.caption_deadline(ev.start, ev.end, cap.route.lead_ms)
+                backend = copy(self.backend) if ev.audio is not None and native.supports(self.model) else None
                 self.scheduled.emit(cap.line, when, ev, backend)
                 self.latency.emit(ev.latency)
                 continue
@@ -173,10 +196,10 @@ class AsrWorker(QThread):
                 self.partial.emit(ev.text, ev.stable)
                 self.latency.emit(ev.latency)
             elif ev.kind == "final":
-                if ev.text and ev.language:
-                    self.finalLanguage.emit(ev.language)
+                if ev.text:
+                    self.finalContext.emit({"language": ev.language or "", "clip": ev.clip})
                 self.final.emit(ev.text, ev.start, ev.end)
-                if ev.audio is not None and self.backend and self.model and self.model.translate:
+                if ev.audio is not None and self.backend and native.supports(self.model):
                     # Keep the loaded model alive for the second pass without loading a second copy.
                     self.studyAudio.emit(copy(self.backend), ev.audio, ev.language or "", ev.text)
                 if ev.text:
@@ -328,13 +351,19 @@ class AsrWorker(QThread):
     def _finish_phrase(self, ev):
         """Serialize final passes on the ASR worker so no busy translation is skipped."""
         phrase = {}
-        if ev.audio is not None and self.model and self.model.translate:
+        if ev.audio is not None and native.supports(self.model):
             try:
-                phrase["text"] = (ev.text if ev.language == "en" else
-                                  self.backend.transcribe(ev.audio, ev.language or None, None, True, True).text)
+                phrase["text"] = (ev.text if native.same_language(ev.language) else
+                                  native.translate(self.backend, ev.audio, ev.language))
             except Exception:
-                log.exception("English pass failed, keeping the source caption")
+                log.exception("Translation pass failed, keeping the source caption")
         module = resolve(self.language or ev.language, ev.text)
+        if getattr(ev, "words", ()):
+            from .word_timing import align
+            try:
+                phrase["timings"] = align(ev.text, ev.words, ev.start, ev.end, module)
+            except Exception:
+                log.exception("Word timing unavailable for this caption")
         phrase["language"] = module.code if module else ""
         if module:
             try:
@@ -347,7 +376,10 @@ class AsrWorker(QThread):
                    translate: bool = False, route=None) -> None:
         if self.running:
             return
-        self.capture = BufferedCapture(route) if route else self.normal_capture
+        if isinstance(route, MediaSource):
+            self.capture = route
+        else:
+            self.capture = BufferedCapture(route) if route else self.normal_capture
         self.selection = selection
         self.language = language
         self.chinese_output = chinese_output
@@ -357,15 +389,24 @@ class AsrWorker(QThread):
             return
         self._start()
 
-    def _start(self) -> None:
+    def _reset_transcriber(self) -> None:
         assert self.backend is not None and self.model is not None
         config = None
-        if isinstance(self.capture, BufferedCapture) and self.capture.route.synchronized:
+        if isinstance(self.capture, MediaSource):
+            config = StreamingConfig(max_utterance=7., partial_interval=float("inf"), max_lag=30.)
+        elif isinstance(self.capture, BufferedCapture) and self.capture.route.synchronized:
             config = StreamingConfig(max_utterance=7., partial_interval=float("inf"), max_lag=11.)
+        self._cmd_timing(self.word_timing)
         self.transcriber = StreamingTranscriber(self.backend, config=config, language=self._effective_language(),
                                                 chinese_output=self.chinese_output, base_prompt=self.model.initial_prompt,
                                                 translate=self.translate)
         self.transcriber.retain_final_audio = self.study_english
+        if isinstance(self.capture, MediaSource):
+            self.segment = self.capture.segment
+            self.transcriber.pos = round(self.segment.offset * 16000)
+
+    def _start(self) -> None:
+        self._reset_transcriber()
         try:
             self.capture.start(self.selection)
         except Exception as exc:  # noqa: BLE001
@@ -374,22 +415,31 @@ class AsrWorker(QThread):
             self.runState.emit(IDLE)
             return
         self.running = True
+        self.playbackStarted.emit(self.capture.line if isinstance(self.capture, BufferedCapture) else None)
         self.runState.emit(RUNNING)
 
     def _pause(self) -> None:
-        self._flush()
-        self.capture.stop()
+        if not isinstance(self.capture, MediaSource):
+            self._flush()
+            self.capture.stop()
         self.running = False
         self.runState.emit(PAUSED)
 
     def _stop(self) -> None:
         if self.running:
             # Buffered Stop discards queued playback. Restore Windows before any slow decode.
-            if not isinstance(self.capture, BufferedCapture):
+            if not isinstance(self.capture, (BufferedCapture, MediaSource)):
                 self._flush()
             self.capture.stop()
         self.running = False
         self.runState.emit(IDLE)
+
+    def _cmd_timing(self, enabled):
+        self.word_timing = enabled
+        if self.backend:
+            self.backend.word_timestamps = enabled and (
+                isinstance(self.capture, MediaSource) or
+                isinstance(self.capture, BufferedCapture) and self.capture.route.synchronized)
 
     def _cmd_study(self, english: bool) -> None:
         self.study_english = english
@@ -408,7 +458,7 @@ class AsrWorker(QThread):
             log.exception("flush failed")
 
     def _cmd_set_selection(self, selection: CaptureSelection) -> None:
-        if isinstance(self.capture, BufferedCapture):
+        if isinstance(self.capture, (BufferedCapture, MediaSource)):
             return
         self.selection = selection
         if self.running:
@@ -444,6 +494,8 @@ class CaptionController(QObject):
     latency = Signal(float)
     modelState = Signal(str, str)
     deviceChanged = Signal(str, str)
+    timelineChanged = Signal(object)
+    captionPressure = Signal()
     runState = Signal(str)
     error = Signal(str, str)
     notice = Signal(str, dict)
@@ -469,8 +521,11 @@ class CaptionController(QObject):
         self._clock = QTimer(self)
         self._clock.setInterval(15)
         self._clock.timeout.connect(self._present)
+        w.mediaCaption.connect(self._media_caption)
+        w.mediaProgress.connect(self._media_progress)
+        w.playbackStarted.connect(self.timelineChanged)
         w.scheduled.connect(self._schedule)
-        w.finalLanguage.connect(self._stage_language)
+        w.finalContext.connect(self.stagePhrase)
         w.partial.connect(self.partial)
         w.final.connect(self._on_final)
         w.latency.connect(self.latency)
@@ -539,7 +594,18 @@ class CaptionController(QObject):
     def _stage_language(self, language):
         self.stagePhrase.emit({"language": language})
 
+    def _media_progress(self, segment, processed, ready, complete):
+        if segment.valid:
+            segment.progress(processed, ready, complete)
+
+    def _media_caption(self, segment, event, phrase):
+        if segment.valid:
+            self._schedule(segment, event.start, event, phrase)
+            self.latency.emit(event.latency)
+
     def _schedule(self, line, when, event, backend):
+        if line.synchronized and not line.paused and when - line.caption_position < .5:
+            self.captionPressure.emit()
         if isinstance(backend, dict):
             ticket = backend
         elif backend:
@@ -548,18 +614,21 @@ class CaptionController(QObject):
             event.audio = None
         else:
             ticket = None
+        event.audio = None
         self._scheduled.append((line, when, event, ticket))
         self._present()
 
     def _present(self):
         while self._scheduled:
             line, when, event, ticket = self._scheduled[0]
-            sync = getattr(line, "synchronized", False) is True
-            position = line.playhead
-            if sync and not line.started:
-                # Allow caption lead during initial buffering, even for speech at t=0.
-                position = min(0, line.written - line.depth)
-            if position * PERIOD < when:
+            sync = line.synchronized
+            if not getattr(line, "valid", True) or event.end < line.oldest * line.period:
+                self._scheduled.popleft()
+                continue
+            if line.paused or line.caption_position < when:
+                interval = 100 if line.paused else 15
+                if self._clock.interval() != interval:
+                    self._clock.setInterval(interval)
                 if not self._clock.isActive():
                     self._clock.start()
                 return
@@ -567,7 +636,11 @@ class CaptionController(QObject):
             if event.kind == "partial":
                 self.partial.emit(event.text, event.stable)
             else:
-                if sync and ticket is not None:
+                if getattr(event, "clip", b""):
+                    context = dict(ticket) if sync and ticket is not None else {"language": event.language or ""}
+                    context["clip"] = event.clip
+                    self.stagePhrase.emit(context)
+                elif sync and ticket is not None:
                     self.stagePhrase.emit(ticket)
                 elif event.text and event.language:
                     self._stage_language(event.language)
@@ -593,6 +666,7 @@ class CaptionController(QObject):
 
     def _on_run_state(self, state: str) -> None:
         if state != RUNNING:
+            self.timelineChanged.emit(None)
             self._clock.stop()
             self._scheduled.clear()
         if state == RUNNING and self.session is None:

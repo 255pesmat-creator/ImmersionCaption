@@ -51,6 +51,8 @@ LZMAUseSeparateProcess=yes
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
+Source: "..\libsndfile-COPYING.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\SoundFile-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\pack-host.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion

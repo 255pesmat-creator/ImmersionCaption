@@ -15,6 +15,20 @@ def reading(entry):
     return kana if re.fullmatch("[ァ-ヴー]{1,48}", kana) else ""
 
 
+def recording_spellings(entry, kana):
+    """Use dictionary orthography only for the same token and spoken form."""
+    from .japanese import _dictionary
+    from sudachipy import SplitMode
+    tokens = _dictionary().tokenizer(mode=SplitMode.B).tokenize(entry.word)
+    if len(tokens) == 1:
+        token = tokens[0]
+        if not token.is_oov() and token.reading_form() == kana and (
+                not entry.pos or entry.pos == token.part_of_speech()[0]):
+            spelling = token.normalized_form()
+            if spelling != entry.word:
+                yield spelling
+
+
 @lru_cache(maxsize=1)
 def engines(folder):
     import os

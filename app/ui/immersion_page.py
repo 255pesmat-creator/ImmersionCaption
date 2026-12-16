@@ -5,13 +5,15 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (Action, RoundMenu, PrimaryPushButton, CaptionLabel, CheckBox, ComboBox, FluentIcon, PushButton, SimpleCardWidget,
                             Slider, TitleLabel, TogglePushButton, qconfig)
 
-from ..config import cfg
+from ..config import cfg, native
 from ..audio.monitor import Route, available_outputs
 from ..immersion.contracts import SourceLine, StudyLine
 from ..immersion.languages import MODULES, analyze, resolve
 from .async_utils import run_async
 from .caption_model import StudyFeeds
 from .workspace import Workspace
+from .quick_toggles import QuickToggles
+from .playback import PlaybackStrip
 
 
 class ImmersionPage(QWidget):
@@ -31,6 +33,9 @@ class ImmersionPage(QWidget):
         self.busy = False
         self.pending = {}
         self.words = {}
+        self.timings = {}
+        self.clips = {}
+        self.clip_bytes = 0
         self.translations = {}
         self.rendered = {}
         self.selections = {}
@@ -42,9 +47,10 @@ class ImmersionPage(QWidget):
         self.preview = None
         self.preview_busy = False
         root = QVBoxLayout(self)
-        root.setContentsMargins(22, 14, 22, 12)
+        root.setContentsMargins(7, 14, 16, 12)
         root.setSpacing(8)
         heading = QHBoxLayout()
+        heading.setContentsMargins(15, 0, 0, 0)
         self.heading_title = TitleLabel(self.tr("Immersion"), self)
         self.heading_title.setMaximumWidth(160)
         heading.addWidget(self.heading_title)
@@ -102,7 +108,7 @@ class ImmersionPage(QWidget):
         tools.addWidget(self.quick_start)
         self.options = {}
         for title, item in [(self.tr("Original"), cfg.studyOriginal), (self.tr("Immersion"), cfg.studyMixed),
-                            (self.tr("English"), cfg.studyEnglish)]:
+                            (self.tr(native.name), cfg.studyEnglish)]:
             button = TogglePushButton(title, card)
             button.setChecked(cfg.get(item))
             self.options[button] = item
@@ -130,12 +136,17 @@ class ImmersionPage(QWidget):
         self.compact = TogglePushButton(self.tr("Compact"), self)
         self.compact.setToolTip(self.tr("Hide setup controls and use a smaller workspace"))
         self.compact.toggled.connect(self.compact_changed)
+        self.media = None
+        self.playback = PlaybackStrip(self)
         self.workspace = Workspace(self)
         self.compact.hide()
         self.workspace.summary.hide()
         self.workspace.picker.hide()
         self.workspace.edit_button.hide()
         self.workspace.edit_button.toggled.connect(self.workspace.edit_button.setVisible)
+        self.open_file = PushButton("Open file…", self)
+        self.open_file.setToolTip("Choose a local audio or video file, then press Start")
+        heading.addWidget(self.open_file)
         self.layout_button = PushButton(self)
         self.layout_button.clicked.connect(self.layout_menu)
         self.preferences = PushButton(FluentIcon.SETTING, self.tr("Settings"), self)
@@ -154,7 +165,13 @@ class ImmersionPage(QWidget):
         self.hint = CaptionLabel("", card)
         self.hint.setWordWrap(True)
         body.addWidget(self.hint)
-        root.addWidget(card, 1)
+        row = QHBoxLayout()
+        row.setSpacing(7)
+        self.quick = QuickToggles(self)
+        row.addWidget(self.quick)
+        row.addWidget(card, 1)
+        root.addLayout(row, 1)
+        cfg.annotations.valueChanged.connect(self.workspace.draw)
         self.freeze.toggled.connect(self._freeze)
         self.auto_route.toggled.connect(self._auto_changed)
         live.captions.changed.connect(self.refresh)
@@ -176,7 +193,7 @@ class ImmersionPage(QWidget):
         if compact:
             self.workspace.edit_button.setChecked(False)
         self.compact.setText(self.tr("Expand") if compact else self.tr("Compact"))
-        self.hint.setVisible(not compact)
+        self.hint.setVisible(not compact and self.workspace.current != "Video")
         self.quick_start.show()
         self.quick_start.setText(self.live.start_btn.text())
         if self.live.controls.parentWidget() is self:
@@ -193,6 +210,28 @@ class ImmersionPage(QWidget):
             action.triggered.connect(lambda _, i=index: self.workspace.choose(i))
             menu.addAction(action)
         menu.addSeparator()
+        video = self.workspace.panels["video"]
+        if self.file_selected and self.workspace.current == "Minimal" and self.media.player.hasVideo():
+            action = Action("Show video", menu)
+            action.setCheckable(True)
+            action.setChecked("video" in self.workspace.media_keys)
+            action.triggered.connect(lambda on: self.workspace.toggle("video", on))
+            menu.addAction(action)
+        if self.file_selected and video.isVisible():
+            action = Action("Dock video" if video.isFloating() else "Detach video", menu)
+            action.triggered.connect(video.flip)
+            menu.addAction(action)
+        transport = self.workspace.panels["transport"]
+        if self.file_selected and self.workspace.video_layout and video.isVisible():
+            action = Action("Separate playback panel", menu)
+            action.setCheckable(True)
+            action.setChecked("transport" in self.workspace.media_keys)
+            action.triggered.connect(lambda on: self.workspace.toggle("transport", on))
+            menu.addAction(action)
+        if self.file_selected and transport.isVisible():
+            action = Action("Dock controls" if transport.isFloating() else "Detach controls", menu)
+            action.triggered.connect(transport.flip)
+            menu.addAction(action)
         for label, button in (
             ("Finish editing" if self.workspace.editing else "Edit layout and modules", self.workspace.edit_button),
             ("Expand window" if self.compact.isChecked() else "Compact window", self.compact),
@@ -222,6 +261,7 @@ class ImmersionPage(QWidget):
             return
         self.workspace.persist()
         self.profile = code or "auto"
+        self.quick.set_profile(self.profile)
         self.generation += 1
         self.preview = None
         self.problem = ""
@@ -327,13 +367,19 @@ class ImmersionPage(QWidget):
                 self.output.blockSignals(False)
         self.refresh()
 
+    @property
+    def file_selected(self):
+        return bool(self.media and self.media.path)
+
     def route(self):
+        if self.active and self.file_selected:
+            return self.media.begin()
         if self.active and self.buffer.isChecked():
             if self.output.currentIndex() < 0:
                 raise ValueError(self.tr("Select a connected playback device before starting."))
             return Route(self.output.currentText(), self.delay.currentData(), self.lead.currentData(),
                          self.auto_route.isChecked(), synchronized=self.sync.isChecked(),
-                         sync_seconds=self.sync_seconds)
+                         sync_seconds=self.sync_seconds, history_seconds=cfg.get(cfg.replaySeconds))
         return None
 
     def _style(self, *_):
@@ -364,7 +410,7 @@ class ImmersionPage(QWidget):
         self.refresh()
 
     def _freeze(self, held):
-        self.freeze.setText(self.tr("Resume") if held else self.tr("Freeze text"))
+        self.freeze.setText(self.tr("Unfreeze text") if held else self.tr("Freeze text"))
         self.refresh()
 
     def _module(self, key, text):
@@ -503,7 +549,7 @@ class ImmersionPage(QWidget):
 
     def _current(self, key):
         source = self.live.captions
-        return source.final_count - min(20, len(source.finals)) < key <= source.final_count
+        return source.final_count - len(source.finals) < key <= source.final_count
 
     def translate_audio(self, backend, audio, language, text):
         source = self.live.captions
@@ -515,6 +561,14 @@ class ImmersionPage(QWidget):
     def stage_phrase(self, ticket):
         """Populate both feeds before the source caption triggers a redraw."""
         key = self.live.captions.final_count + 1
+        if ticket.get("clip"):
+            self.clip_bytes -= len(self.clips.pop(key, b""))
+            self.clips[key] = ticket["clip"]
+            self.clip_bytes += len(ticket["clip"])
+            while self.clip_bytes > 8 * 1024 * 1024:
+                self.clip_bytes -= len(self.clips.pop(next(iter(self.clips))))
+        if ticket.get("timings"):
+            self.timings[key] = ticket["timings"]
         if "text" in ticket:
             self.translations[key] = ticket["text"]
         if "language" in ticket:
@@ -535,7 +589,7 @@ class ImmersionPage(QWidget):
     def prepare_english(self, backend, audio, language, ticket):
         if not (self.active and self.english.isChecked() and self.supported):
             return
-        if language == "en":
+        if native.same_language(language):
             if "key" in ticket:
                 self.translations[ticket["key"]] = self.live.captions.finals[-1]
                 self.refresh()
@@ -554,7 +608,7 @@ class ImmersionPage(QWidget):
                 self.translations[ticket["key"]] = result
             self.refresh()
 
-        run_async(lambda: backend.transcribe(audio, language or None, None, True, True).text,
+        run_async(lambda: native.translate(backend, audio, language),
                   done, self, lambda _: done(""))
 
     def refresh(self):
@@ -566,6 +620,9 @@ class ImmersionPage(QWidget):
             self.modules.clear()
             self.workspace.definition = None
             self.words.clear()
+            self.timings.clear()
+            self.clips.clear()
+            self.clip_bytes = 0
             self.translations.clear()
             self.offset = 0
             self.selections.clear()
@@ -578,7 +635,7 @@ class ImmersionPage(QWidget):
         if self.freeze.isChecked():
             hint = self.tr("Text frozen. The overlay continues updating.")
         elif self.english.isChecked() and not self.supported:
-            hint = self.tr("This model does not support English translation. Choose Whisper Base or Large V3.")
+            hint = self.tr(f"This model does not support {native.name} translation. Choose Whisper Base or Large V3.")
         elif self.problem:
             hint = self.problem
         elif self.buffer.isChecked() and not self.output.count():
@@ -590,23 +647,28 @@ class ImmersionPage(QWidget):
         elif self.buffer.isChecked():
             hint = self.tr("Manual routing: select CABLE Input in your audio app and restore its output afterward.")
         elif show_en:
-            hint = self.tr("Translating…") if self.busy else self.tr("English updates after each completed phrase.")
+            hint = self.tr("Translating…") if self.busy else self.tr(f"{native.name} updates after each completed phrase.")
         else:
             hint = (self.tr("Highlighted words are suggested meanings.") if specialized else
-                    self.tr("No inline dictionary for this language. Original captions and English are available."))
+                    self.tr(f"No inline dictionary for this language. Original captions and {native.name} are available."))
         if self.buffer.isChecked() and self.sync.isChecked():
-            hint = (self.sync_warning + self.tr("Synchronized • {n} s buffer • 7 s maximum phrase. ")
+            hint = (self.sync_warning + self.tr("Synchronized • {n} s target • 7 s maximum phrase. ")
                     .format(n=self.sync_seconds) + hint)
         self.hint.setText(hint)
         audio = "Live"
         if self.buffer.isChecked():
-            audio = f"Synced · {self.sync_seconds:g} s" if self.sync.isChecked() else "Buffered"
+            audio = f"Synced · {self.sync_seconds:g} s target" if self.sync.isChecked() else "Buffered"
+        if self.file_selected:
+            audio = "Local file"
+            hint = ("File playback follows completed captions. Seeking prepares a new buffer." if self.media.source
+                    else "Press Start to play and transcribe this file. No virtual cable is needed.")
+            self.hint.setText(hint)
         self.audio_status.setText(audio)
         self.audio_status.setToolTip("Audio settings · " + hint)
         for n in list(self.modules):
             if n <= source.final_count - len(source.finals):
                 del self.modules[n]
-        for cache in (self.words, self.translations, self.rendered):
+        for cache in (self.timings, self.words, self.translations, self.rendered):
             for key in list(cache):
                 if not self._current(key):
                     del cache[key]
@@ -614,9 +676,10 @@ class ImmersionPage(QWidget):
             if not self._current(key) and not (source.partial and key == source.final_count + 1):
                 del self.selections[key]
         mixed_lines, english_lines = [], []
-        texts = list(source.finals)[-20:]
+        visible, provisional, latest = source.visible()
+        texts = visible[-20:]
         for i, text in enumerate(texts):
-            key = source.final_count - len(texts) + 1 + i
+            key = latest - len(texts) + 1 + i
             if key in self.modules:
                 text = SourceLine(text, self.modules[key])
                 texts[i] = text
@@ -643,15 +706,16 @@ class ImmersionPage(QWidget):
                 mixed_lines.append(mixed)
             if english:
                 english_lines.append(english)
-        partial = self._preview_line(source.final_count + 1, source.partial) if self.mixed.isChecked() else ""
+        partial = self._preview_line(source.final_count + 1, provisional) if self.mixed.isChecked() else ""
         for model in (self.overlay, self.display):
             if model is self.display and self.freeze.isChecked():
                 continue
             feeds = []
             if self.original.isChecked() or not (show_en or self.mixed.isChecked()):
-                feeds.append((self.tr("Original"), model.original, texts, source.partial))
+                feeds.append((self.tr("Original"), model.original, texts, provisional))
             if self.mixed.isChecked():
                 feeds.append((self.tr("Immersion"), model.mixed, mixed_lines, partial))
             if show_en:
-                feeds.append((self.tr("English"), model.english, english_lines, ""))
+                feeds.append((self.tr(native.name), model.english, english_lines, ""))
+            model.latest = latest
             model.publish(feeds)

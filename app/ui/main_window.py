@@ -7,15 +7,16 @@ import sys
 
 from PySide6.QtCore import QByteArray, QEvent, QProcess, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
 from qfluentwidgets import FluentIcon, FluentWindow, MessageBox, NavigationItemPosition, PushButton, SplashScreen
 
+from ..audio.media import MediaSource
 from .. import APP_NAME, __version__
 from ..asr import cuda_libs
 from ..asr.calibration import PRESETS, alternatives, budget
 from ..asr.cuda_setup import legacy_engine_loaded
 from ..asr.hardware import cuda_available, nvidia_gpu, refresh_cuda, too_old_for_gpu_support, wants_legacy_engine
-from ..config import NO_MODEL, PREVIOUS_MODEL, cfg
+from ..config import NO_MODEL, PREVIOUS_MODEL, cfg, native
 from ..core.controller import IDLE, MODEL_FAILED, MODEL_LOADING, MODEL_NONE, MODEL_READY, PAUSED, RUNNING, CaptionController
 from ..models.catalog import get_model, load_catalog
 from ..models.storage import disk_usage, is_downloaded
@@ -25,6 +26,9 @@ from .caption_model import CaptionModel
 from .model_dialogs import ConfirmDialog
 from .download import format_bytes
 from .icons import app_icon
+from ..paths import resource_dir
+from qfluentwidgets.common.icon import FluentIconBase, Theme, getIconColor
+
 from .live_page import LivePage
 from .immersion_page import ImmersionPage
 from .messages import error_text, notice_text, show_infobar
@@ -63,6 +67,10 @@ class MainWindow(FluentWindow):
     def __init__(self, auto_start: bool = False):
         super().__init__()
         self._auto_start = auto_start
+        self._study_models = False
+        self._choices = {}
+        self._loading_study = False
+        self._download_study = False
         self.setWindowTitle(APP_TITLE)
         self.setWindowIcon(app_icon())
         self.resize(1080, 720)
@@ -102,10 +110,20 @@ class MainWindow(FluentWindow):
         self.live = LivePage(self.captions, self)
         self.addSubInterface(self.live, FluentIcon.QUICK_NOTE, self.tr("Live captions"))
         self.immersion = ImmersionPage(self.live, self)
+        from .live_words import LiveWords
+        self.live.words = LiveWords(self.live, self.immersion)
+        self.immersion.open_file.clicked.connect(self.open_media)
+        self._auto_start_file = False
+        self.controller.timelineChanged.connect(self.immersion.playback.bind)
+        self.controller.timelineChanged.connect(self.live.words.draw)
+        self.controller.timelineChanged.connect(lambda _: self.immersion.workspace.reconcile())
         self.addSubInterface(self.immersion, FluentIcon.LANGUAGE, self.tr("Immersion"))
         self._expanded_geometry = None
         self._full_minimum = None
         self.immersion.compact.toggled.connect(self._compact_changed)
+        video = self.immersion.workspace.panels["video"]
+        video.visibilityChanged.connect(self._compact_video_changed)
+        video.topLevelChanged.connect(self._compact_video_changed)
         self.live.open_immersion.clicked.connect(lambda: self.switchTo(self.immersion))
         self.immersion.english.toggled.connect(self._update_budget)
         self.immersion.back.clicked.connect(lambda: self.switchTo(self.live))
@@ -131,8 +149,10 @@ class MainWindow(FluentWindow):
         c.prepareEnglish.connect(self.immersion.prepare_english)
         c.presentEnglish.connect(self.immersion.present_english)
         self._buffering = False
+        cfg.spokenHighlight.valueChanged.connect(lambda on: c.worker.post("timing", enabled=on))
+        c.worker.post("timing", enabled=cfg.get(cfg.spokenHighlight))
         self.immersion.englishChanged.connect(lambda on: c.worker.post("study", english=on))
-        c.final.connect(lambda text, _s, _e: self.captions.add_final(text))
+        c.final.connect(self.captions.add_final)
         c.latency.connect(self.live.set_latency)
         c.modelState.connect(self._on_model_state)
         c.deviceChanged.connect(self._on_device_changed)
@@ -186,11 +206,24 @@ class MainWindow(FluentWindow):
         self.addSubInterface(self.keywords_page, FluentIcon.TAG, self.tr("Keywords"))
         self.models_page = ModelsPage(self)
         self.addSubInterface(self.models_page, FluentIcon.LIBRARY, self.tr("Models"))
+        from .saved import SavedPage
+        self.saved_page = SavedPage(self)
+        class BookmarkIcon(FluentIconBase):
+            def path(self, theme=Theme.AUTO):
+                return str(resource_dir() / "assets" / f"bookmark-{getIconColor(theme)}.svg")
+
+        self.addSubInterface(self.saved_page, BookmarkIcon(), self.tr("Saved"))
         self.history_page = HistoryPage(self.controller.history, self.keywords, self)
         self.addSubInterface(self.history_page, FluentIcon.HISTORY, self.tr("History"))
         self.keywords.changed.connect(self.history_page.mark_keywords)
         self.keywords.heard.connect(self._on_keyword_heard)
+        from .summary_service import SummaryService
+        self.summary_service = SummaryService(self)
         self.settings_page = SettingsPage(self)
+        from .recap import Recap
+        self.recap = Recap(self)
+        from .shortcuts import PlaybackKeys
+        self.playback_keys = PlaybackKeys(self)
         self.navigationInterface.addItem("packDownloads", FluentIcon.DOWNLOAD, self.tr("Pack downloads"),
                                          onClick=lambda: self.settings_page.present("Pack downloads"),
                                          selectable=False, position=NavigationItemPosition.BOTTOM)
@@ -211,6 +244,8 @@ class MainWindow(FluentWindow):
         self.settings_page.setupRequested.connect(self.show_first_run_setup)
         self.settings_page.languageChanged.connect(self._offer_restart)
         self.history_page.refreshRequested.connect(self._reload_history)
+        cfg.liveDefault.valueChanged.connect(lambda _: self._reset_choice(False))
+        cfg.defaultModel.valueChanged.connect(lambda _: self._reset_choice(True))
         self.settings_page.deviceChanged.connect(self._on_device_setting)
         self.settings_page.modelFolderChanged.connect(self._on_model_folder)
         self.settings_page.about_card.clicked.connect(self.check_for_updates)
@@ -234,6 +269,9 @@ class MainWindow(FluentWindow):
     def _forget_removed_default(self) -> bool:
         """Settings → Default model is a model that's no longer in the list: make it None, instead of a
         blank choice that quietly loads the model used last. Returns whether it changed."""
+        live = cfg.get(cfg.liveDefault)
+        if live not in (NO_MODEL, PREVIOUS_MODEL) and not get_model(live):
+            cfg.set(cfg.liveDefault, "whisper-base" if get_model("whisper-base") else NO_MODEL)
         default = cfg.get(cfg.defaultModel)
         if default in (NO_MODEL, PREVIOUS_MODEL) or get_model(default) is not None:
             return False
@@ -271,6 +309,10 @@ class MainWindow(FluentWindow):
         self.models_page.refresh()
         self.live.refresh_models()
 
+    def _compact_video_changed(self, *_):
+        if self.immersion.compact.isChecked() and self._expanded_geometry is not None:
+            self._compact_window(True)
+
     def _compact_changed(self, enabled):
         if self.stackedWidget.currentWidget() is self.immersion:
             self._compact_window(enabled)
@@ -281,11 +323,36 @@ class MainWindow(FluentWindow):
             self._full_minimum = self.minimumSize()
             self.setMinimumSize(675, 275)
             if not self.isMaximized():
-                self.resize(850, 330 if self.immersion.workspace.current == "Minimal" else 475)
-        elif not enabled and self._expanded_geometry is not None:
+                self._size_compact()
+                # Windows can retain the old height while the dock layout is changing.
+                QTimer.singleShot(100, self._size_compact)
+        if enabled:
+            ws = self.immersion.workspace
+            video = ws.panels["video"]
+            docked = not video.isHidden() and not video.isFloating()
+            needs_room = docked and ws.stacked_media
+            shrink = (not needs_room and self.minimumHeight() == self.height() == 475
+                      and ws.current == "Minimal" and not self.isMaximized())
+            self.setMinimumHeight(475 if needs_room else 275)
+            if shrink:
+                self.resize(self.width(), 330)
+        elif self._expanded_geometry is not None:
             self.setMinimumSize(self._full_minimum)
             self.restoreGeometry(self._expanded_geometry)
             self._expanded_geometry = None
+
+    def _size_compact(self):
+        if self._expanded_geometry is None or self.isMaximized() or self.isMinimized():
+            return
+        ws = self.immersion.workspace
+        target = 330 if ws.current == "Minimal" else 475
+        height = max(target, self.minimumHeight())
+        self.resize(850, height)
+        if self.isVisible() and self.height() != height:
+            # Break Windows vertical snap before reapplying the compact bounds.
+            area = self.screen().availableGeometry()
+            y = max(area.top()+8, min(self.y()+1, area.bottom()-height-8))
+            self.setGeometry(self.x(), y, 850, height)
 
     def _on_page_changed(self, _index: int) -> None:
         self.settings_page.close()
@@ -297,14 +364,16 @@ class MainWindow(FluentWindow):
             self.live.place_controls(widget)
             if studying:
                 self.immersion.compact_changed(self.immersion.compact.isChecked())
+            self._study_models = studying
+            self._show_choice()
             cfg.set(cfg.lastStudy, studying)
             if studying and self.controller.is_running and not self._buffering:
                 self.immersion.set_session_buffer(False)
             self.live.source_btn.setVisible(not (self._buffering or studying and self.immersion.buffer.isChecked()))
             self.live.translate_btn.setVisible(not studying)
             info = get_model(self.controller.model_id or "")
-            self.immersion.activate(studying, bool(info and info.translate))
-            self.controller.set_translate(not studying and cfg.get(cfg.translate))
+            self.immersion.activate(studying, native.supports(info))
+            self.controller.set_translate(not studying and cfg.get(cfg.translate) and native.provider.live_translate)
             self.overlay.model = self.immersion.overlay if studying else self.captions
             self.overlay.update()
         elif widget is self.history_page:
@@ -317,11 +386,35 @@ class MainWindow(FluentWindow):
         self.history_page.reload()
 
     # -- models ---------------------------------------------------------------
+    def _choice(self):
+        study = self._study_models
+        if study in self._choices:
+            return self._choices[study]
+        choice = cfg.get(cfg.defaultModel if study else cfg.liveDefault)
+        if choice == PREVIOUS_MODEL or (choice == NO_MODEL and self._auto_start):
+            choice = cfg.get(cfg.modelId if study else cfg.livePrevious)
+        return choice if get_model(choice) else None
+
+    def _reset_choice(self, study):
+        self._choices.pop(study, None)
+        if study == self._study_models:
+            self._show_choice()
+
+    def _show_choice(self):
+        if not self.controller.is_running:
+            self.live.select_model(self._choice())
+
     def _load_initial_model(self) -> None:
         """Load Settings → Default model: none, the one used last time, or a model (or else the
         last one used) if it's downloaded."""
         if self._forget_removed_default():
             self.settings_page.refresh_models()
+        if not self._study_models:
+            self._show_choice()
+            if self._auto_start:
+                self._auto_start = False
+                self.start_captioning()
+            return
         default = cfg.get(cfg.defaultModel)
         if default == NO_MODEL and self._auto_start:
             default = PREVIOUS_MODEL  # --start: caption with the model used last time
@@ -333,6 +426,8 @@ class MainWindow(FluentWindow):
             candidates = [default, cfg.get(cfg.modelId)]
         chosen = next((m for m in candidates if get_model(m) and is_downloaded(get_model(m))), None)
         if chosen:
+            self._loading_study = True
+            self._choices[True] = chosen
             cfg.set(cfg.modelId, chosen)
             self.live.select_model(chosen)
             self.controller.load_model(chosen, cfg.get(cfg.device))
@@ -377,6 +472,7 @@ class MainWindow(FluentWindow):
     def _apply_setup(self, choices) -> None:
         cfg.set(cfg.automaticModel, choices.automatic)
         self._force_test = True
+        self._download_study = True
         cfg.set(cfg.defaultModel, choices.default_model)
         self.settings_page.refresh_models()
         downloads = []
@@ -391,11 +487,11 @@ class MainWindow(FluentWindow):
                 elif self.controller.model_id == info.id and self.controller.model_state == MODEL_READY:
                     self._test_model(info.id)
                 else:
-                    self.request_model(info.id)
+                    self.request_model(info.id, study=True)
             else:
                 cfg.set(cfg.modelId, info.id)  # "the model I used last" from now on
                 self.live.select_model(info.id)
-                self.download_model(info.id)
+                self.download_model(info.id, study=True)
                 downloads.append(info.name)
         if downloads:
             self.switchTo(self.models_page)
@@ -404,7 +500,11 @@ class MainWindow(FluentWindow):
                          not is_downloaded(info) else self.tr("Follow the progress here."), self)
 
     def _manual_model(self, model_id):
-        cfg.set(cfg.automaticModel, False)
+        if self._study_models:
+            cfg.set(cfg.automaticModel, False)
+        if get_model(model_id) and is_downloaded(get_model(model_id)):
+            self._choices[self._study_models] = model_id
+            cfg.set(cfg.modelId if self._study_models else cfg.livePrevious, model_id)
         self.request_model(model_id)
 
     def _test_model(self, model_id):
@@ -425,9 +525,9 @@ class MainWindow(FluentWindow):
         seconds = budget(self._timings, self.immersion.english.isChecked())
         warning = ""
         if seconds is None:
-            warning = self.tr("English test failed. Try another model. ")
+            warning = self.tr(f"{native.name} test failed. Try another model. ")
         elif seconds > 12:
-            warning = self.tr("Captions may arrive late. Choose a smaller model or disable English. ")
+            warning = self.tr(f"Captions may arrive late. Choose a smaller model or disable {native.name}. ")
         self.immersion.set_calibration(min(seconds or 9, 12), warning)
 
     def _on_calibrated(self, mid, device, result):
@@ -447,7 +547,7 @@ class MainWindow(FluentWindow):
         else:
             english = budget(result, True)
             required = budget(result, self.immersion.english.isChecked())
-            if (required is None or required > 12) and cfg.get(cfg.automaticModel):
+            if (required is None or required > 12) and self._loading_study and cfg.get(cfg.automaticModel):
                 candidates = [get_model(m) for m in alternatives(mid)]
                 smaller = next((m for m in candidates if m and is_downloaded(m)), None)
                 if smaller is None and candidates:
@@ -459,12 +559,12 @@ class MainWindow(FluentWindow):
                     cfg.set(cfg.defaultModel, smaller.id)
                     self.settings_page.refresh_models()
                     if is_downloaded(smaller):
-                        self.request_model(smaller.id)
+                        self.request_model(smaller.id, study=True)
                     else:
-                        self.download_model(smaller.id)
+                        self.download_model(smaller.id, study=True)
                         self.switchTo(self.models_page)
                     return
-            detail = self.tr("Japanese {ja:.2f} s  ·  English {en}  ·  Suggested buffer {delay} s").format(
+            detail = self.tr("Japanese {ja:.2f} s  ·  {target} {en}  ·  Suggested buffer {delay} s").format(target=native.name,
                 ja=result["asr"], en=f'{result["english"]:.2f} s' if english else "unavailable",
                 delay=self.immersion.sync_seconds)
             if result["lookup"] is None:
@@ -476,7 +576,7 @@ class MainWindow(FluentWindow):
             self._auto_start = False
             self.start_captioning()
 
-    def request_model(self, model_id: str) -> None:
+    def request_model(self, model_id: str, study=None) -> None:
         """The user picked a model: load it, or show its card on the Models page to download it."""
         info = get_model(model_id)
         if info is None:
@@ -485,7 +585,7 @@ class MainWindow(FluentWindow):
         if model_id == c.model_id and c.model_state in (MODEL_READY, MODEL_LOADING):
             return  # already in use
         if is_downloaded(info):
-            cfg.set(cfg.modelId, model_id)
+            self._loading_study = self._study_models if study is None else study
             self.live.select_model(model_id)
             c.load_model(model_id, cfg.get(cfg.device))
             return
@@ -509,10 +609,11 @@ class MainWindow(FluentWindow):
         self.show_model_card(info.id)
         show_infobar("info", self.tr("{name} isn't downloaded").format(name=info.name), what_next, self)
 
-    def download_model(self, model_id: str) -> None:
+    def download_model(self, model_id: str, study=None) -> None:
         info = get_model(model_id)
         if info is None:
             return
+        self._download_study = self._study_models if study is None else study
         self._pending_model = model_id
         self.models_page.start_download(info)
 
@@ -529,18 +630,18 @@ class MainWindow(FluentWindow):
                 # rather than on the CPU now, with a "too slow" warning, and again on the GPU later.
                 self._load_after_gpu = model_id
                 return
-            self.request_model(model_id)
+            self.request_model(model_id, study=self._download_study)
 
     def _on_gpu_download_ended(self, ok: bool) -> None:
         self._checking_gpu = ok
         if ok or self._load_after_gpu is None:
             return  # (installed: _on_gpu_support_probed loads the waiting model, on the GPU)
         model_id, self._load_after_gpu = self._load_after_gpu, None
-        self.request_model(model_id)  # GPU support failed or was cancelled: use the CPU
+        self.request_model(model_id, study=self._download_study)  # GPU support failed or was cancelled: use the CPU
 
     def _on_model_state(self, state: str, model_id: str) -> None:
         info = get_model(model_id)
-        self.immersion.activate(self.immersion.active, bool(info and info.translate))
+        self.immersion.activate(self.immersion.active, native.supports(info))
         self.live.set_model_loading(state == MODEL_LOADING, info)
         if state == MODEL_LOADING:
             self._speed_failed = False
@@ -549,11 +650,11 @@ class MainWindow(FluentWindow):
             # Its files are open: keep them from being deleted (or the model removed) until it's loaded.
             self.models_page.set_current_model(model_id, loading=True)
         elif state == MODEL_READY:
-            self.live.select_model(model_id)
+            self._show_choice()
             self.models_page.set_current_model(model_id)
             self._update_device_label()
             self._warn_if_cant_translate()
-            if model_id in PRESETS and not self.controller.is_running:
+            if self._loading_study and model_id in PRESETS and not self.controller.is_running:
                 self._test_model(model_id)
                 return
             if self._auto_start and not self.controller.is_running:
@@ -612,7 +713,7 @@ class MainWindow(FluentWindow):
             if self.controller.model_id == model_id and self.controller.model_state == MODEL_READY:
                 self.controller.load_model(model_id, cfg.get(cfg.device))
             else:
-                self.request_model(model_id)
+                self.request_model(model_id, study=self._download_study)
             if usable:
                 return
         if not usable and cuda_libs.legacy_dll() is not None and not legacy_engine_loaded():
@@ -653,14 +754,72 @@ class MainWindow(FluentWindow):
             self._update_budget()
 
     # -- captioning -------------------------------------------------------------
+    def open_media(self):
+        if self.immersion.file_selected:
+            self.close_media()
+            return
+        self.choose_media()
+
+    def choose_media(self):
+        if self.controller.is_running:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Open local audio or video", "",
+            "Media (*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.mp3 *.m4a *.aac *.wav *.ogg *.opus *.flac);;All files (*)")
+        if path:
+            self.load_media(path)
+
+    def load_media(self, path):
+        study = self.immersion
+        if self.controller.is_running:
+            return
+        if study.media is None:
+            from .media_player import LocalPlayer
+            study.media = LocalPlayer(study)
+            study.workspace.attach_player(study.media)
+            study.media.failed.connect(self.media_error, Qt.QueuedConnection)
+            study.media.seeked.connect(self.captions.clear)
+        self._auto_start_file = False
+        self.summary_service.reset()
+        study.media.load(path)
+        study.open_file.setText("Close file")
+        study.open_file.setToolTip("Stop playback and return to system audio")
+        study.workspace.reconcile()
+        study.refresh()
+
+    def close_media(self):
+        self.summary_service.reset()
+        if self.immersion.media.source:
+            self.controller.stop()
+        self.immersion.media.unload()
+        self.immersion.open_file.setText("Open file…")
+        self.immersion.open_file.setToolTip("Choose a local audio or video file, then press Start")
+        self.immersion.workspace.reconcile()
+        if self._auto_start_file:
+            self._auto_start = False
+        self._auto_start_file = False
+        self.immersion.refresh()
+
+    def media_error(self, reason):
+        if self.immersion.file_selected:
+            self.close_media()
+            show_infobar("error", "Cannot play local file", reason, self, duration=10000)
+
     def start_captioning(self) -> None:
+        if self.immersion.active and self.immersion.file_selected:
+            self._auto_start_file = True
+        if self.immersion.file_selected and not self.immersion.active and self._auto_start_file:
+            self.switchTo(self.immersion)
         if self._testing:
             self._auto_start = True
             show_infobar("info", self.tr("Checking speed"), self.tr("Playback will start after calibration."), self)
             return
         c = self.controller
-        if c.model_state not in (MODEL_READY, MODEL_LOADING):
-            info = get_model(self.live.selected_model_id() or "")
+        choice = self._choice()
+        if c.model_state == MODEL_LOADING:
+            self._auto_start = True
+            return
+        if c.model_state != MODEL_READY or choice != c.model_id:
+            info = get_model(choice or "")
             if info is None and load_catalog():  # no model selected
                 show_infobar("info", self.tr("Select a model first"),
                              self.tr("Pick one in the Model dropdown, then press Start."), self)
@@ -674,6 +833,7 @@ class MainWindow(FluentWindow):
                 return
             # Selected but not loaded (its loading failed before): load it, then start.
             self._auto_start = True
+            cfg.set(cfg.modelId if self._study_models else cfg.livePrevious, info.id)
             self.request_model(info.id)
             return
         sel = self.live.selection
@@ -682,38 +842,53 @@ class MainWindow(FluentWindow):
         except ValueError as exc:
             self._on_error("buffer", str(exc))
             return
-        if route and route.synchronized and self.immersion.sync_warning:
+        self._auto_start_file = False
+        file_mode = isinstance(route, MediaSource)
+        if route and not file_mode and route.synchronized and self.immersion.sync_warning:
             show_infobar("warning", self.tr("Synchronized playback"),
                          self.immersion.sync_warning, self, duration=10000)
         self._buffering = route is not None
         lang = self.live.selected_language()
         self.captions.clear()
-        label = f"VB-CABLE → {route.output}" if route else selection_summary(sel)
+        if file_mode:
+            label = self.immersion.media.path.name
+            self.immersion.open_file.setEnabled(False)
+        else:
+            label = f"VB-CABLE → {route.output}" if route else selection_summary(sel)
         self.controller.start(sel, None if lang == "auto" else lang, cfg.get(cfg.chineseOutput), label,
-                              translate=not self.immersion.active and cfg.get(cfg.translate), route=route)
+                              translate=not self.immersion.active and cfg.get(cfg.translate) and native.provider.live_translate, route=route)
 
     def _on_translate_toggled(self, on: bool) -> None:
         cfg.set(cfg.translate, on)
-        self.controller.set_translate(on)
+        self.controller.set_translate(on and native.provider.live_translate)
         self._warn_if_cant_translate()
 
     def _warn_if_cant_translate(self) -> None:
         """Translation is on with a model that wasn't trained for it: say so, once per model."""
         c = self.controller
         info = get_model(c.model_id or "") if c.model_state == MODEL_READY else None
-        if not self.immersion.active and cfg.get(cfg.translate) and info is not None and not info.translate and info.id not in self._translate_warned:
+        if not self.immersion.active and cfg.get(cfg.translate) and info is not None and not native.supports(info) and info.id not in self._translate_warned:
             self._translate_warned.add(info.id)
             self._on_notice("translate_unsupported", {"model": info.name})
 
     def _on_selection_changed(self, sel) -> None:
-        if self.controller.is_running:
+        if self.controller.is_running and not (self.immersion.media and self.immersion.media.source):
             self.controller.set_selection(sel, selection_summary(sel))
 
     def _on_run_state(self, state: str) -> None:
         if state == IDLE:
             self._buffering = False
+            self._show_choice()
             self._update_budget()
         study = self.immersion
+        study.open_file.setEnabled(state == IDLE or study.file_selected)
+        if study.file_selected and study.media.source:
+            if state == RUNNING:
+                study.media.run()
+            elif state == PAUSED:
+                study.media.suspend()
+            else:
+                study.media.stop()
         if state == IDLE:
             study.set_session_buffer(cfg.get(cfg.buffered))
         study.buffer.setEnabled(state == IDLE)
@@ -886,8 +1061,9 @@ class MainWindow(FluentWindow):
             QTimer.singleShot(0, self._hide_to_tray)  # (after Windows has finished minimizing it)
 
     def _hide_to_tray(self) -> None:
-        if not self.isMinimized():
-            return  # restored in the meantime
+        if (not self.isMinimized() or not cfg.get(cfg.minimizeToTray)
+                or not self.tray.isVisible() or not self.tray.isSystemTrayAvailable()):
+            return
         self.hide()
         if not cfg.get(cfg.trayHintShown):
             cfg.set(cfg.trayHintShown, True)
@@ -895,9 +1071,13 @@ class MainWindow(FluentWindow):
                                   app_icon(), 6000)
 
     def closeEvent(self, e):  # noqa: N802
+        self.settings_page.summary_panel.abort()
+        self.summary_service.disable()
         self.settings_page.close()
         if cfg.get(cfg.rememberWindow):
             cfg.set(cfg.mainGeometry, bytes((self._expanded_geometry or self.saveGeometry()).toBase64()).decode("ascii"))
+        if self.immersion.media:
+            self.immersion.media.unload()
         self.immersion.workspace.shutdown()
         self.overlay.save_geometry()
         self.overlay.close()

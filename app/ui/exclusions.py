@@ -74,6 +74,9 @@ class WordPopup(QFrame):
         layout.addWidget(self.info)
         self.listen = ListenButton(workspace.page, self)
         layout.addWidget(self.listen)
+        from .saved import SaveWord
+        self.save_word = SaveWord(self)
+        layout.addWidget(self.save_word)
         self.checks = ExclusionChecks(workspace.page, self)
         cfg.exclusions.valueChanged.connect(self.sync)
         layout.addWidget(self.checks)
@@ -82,10 +85,11 @@ class WordPopup(QFrame):
         if self.isVisible():
             self.checks.sync()
 
-    def present(self, browser, entry, html):
+    def present(self, browser, entry, html, rect=None, source=None):
         self.dismiss()
         self.browser = browser
         self.listen.bind(entry)
+        self.save_word.bind(entry, source)
         self.checks.bind(entry.language, entry.key)
         bg, fg, edge = ("#232534", "#f4f4ff", "#525478") if isDarkTheme() else ("#ffffff", "#252643", "#c9cee9")
         self.setStyleSheet(f"QFrame#wordPopup {{background:{bg};border:1px solid {edge};border-radius:9px}}"
@@ -94,7 +98,7 @@ class WordPopup(QFrame):
         self.adjustSize()
         area = QApplication.screenAt(QCursor.pos()) or browser.screen()
         bounds = area.availableGeometry()
-        rect = browser.word_rect(browser.viewport().mapFromGlobal(QCursor.pos()), entry.start, entry.end)
+        rect = rect or browser.word_rect(browser.viewport().mapFromGlobal(QCursor.pos()), entry.start, entry.end)
         self.anchor = rect.adjusted(-3, -3, 3, 3)
         x = min(max(bounds.left(), rect.center().x()-self.width()//2), bounds.right()-self.width()+1)
         y = rect.bottom()+4

@@ -7,6 +7,7 @@ import time
 import numpy as np
 import pyaudiowpatch as pa
 
+from ..core.timeline import PlaybackTimeline
 from .devices import _pa_lock, portaudio
 from .mixer import TimedQueue
 from .output_lease import OutputLease
@@ -28,8 +29,11 @@ class Route:
     auto_route: bool = False
     synchronized: bool = False
     sync_seconds: int = 9
+    history_seconds: int = 120
 
     def __post_init__(self):
+        if self.history_seconds not in (30, 60, 120):
+            raise ValueError("Invalid replay duration")
         if self.synchronized:
             if self.sync_seconds not in (9, 10, 11, 12):
                 raise ValueError("Invalid synchronized delay")
@@ -59,17 +63,19 @@ def available_outputs():
         return [d["name"] for d in outputs]
 
 
-class DelayLine:
-    """Single producer / single consumer. Keep stereo packets, never a recording."""
-    def __init__(self, delay_ms, synchronized=False):
-        self.depth = round(delay_ms / (PERIOD * 1000))
-        self.synchronized = synchronized
+class DelayLine(PlaybackTimeline):
+    """Capture queue feeds a bounded replay ring owned by the output callback."""
+    def __init__(self, delay_ms, synchronized=False, history_seconds=120, lead_ms=300):
+        super().__init__(PERIOD, delay_ms, synchronized)
+        self.lead_ms = lead_ms
+        self.history_seconds = history_seconds
+        self.history = [None] * (round(history_seconds / PERIOD) + 1)
+        self.edge = 0
+        self.commands = deque()
+        self.expired = False
         self.ready_until = 0.0
         self.hold_budget = round(2 / PERIOD) if synchronized else 0
         self.queue = deque(maxlen=self.depth + self.hold_budget + 12)
-        self.written = 0
-        self.started = False
-        self.playhead = 0
         self.underruns = 0
         self.skipped = 0
 
@@ -77,37 +83,86 @@ class DelayLine:
         self.written += 1
         self.queue.append((self.written, packet))
 
+    @property
+    def oldest(self):
+        return max(0, self.edge - round(self.history_seconds / PERIOD))
+
+    def control(self, action, seconds=0):
+        # UI never mutates the ring or the playback cursor.
+        self.commands.append((action, seconds))
+
+    def _controls(self):
+        while self.commands:
+            action, seconds = self.commands.popleft()
+            if action == "pause":
+                self.paused = not self.paused
+            elif action == "normal":
+                self.paused = False
+                self.playhead = self.edge
+            elif action == "jump":
+                self.playhead += round(seconds / PERIOD)
+            elif action == "sentence":
+                self.paused = False
+                self.playhead = int(seconds / PERIOD)
+            self.playhead = min(self.edge, max(self.oldest, self.playhead))
+            self.expired = False
+
     def pull(self):
+        if self.commands:
+            self._controls()
+        following = self.playhead == self.edge
+        self._advance()
+        if self.paused:
+            self.expired = self.playhead < self.oldest
+            return SILENCE
+        if self.playhead >= self.edge:
+            return SILENCE
+        self.playhead = self.edge if following else max(self.oldest, self.playhead) + 1
+        item = self.history[self.playhead % len(self.history)]
+        if item is None or item[0] != self.playhead:
+            # Endpoint drift correction may have skipped this capture packet.
+            self.playhead = self.edge
+            item = self.history[self.edge % len(self.history)]
+        return item[1]
+
+    def _advance(self):
         if not self.started and len(self.queue) <= self.depth:
-            return SILENCE
+            return
         if not self.queue:
+            self.starved = True
             self.underruns += 1
-            return SILENCE
+            return
+        self.starved = False
         # Keep every packet during a bounded wait. Never block the audio callback.
         if self.hold_budget and self.queue[0][0] * PERIOD > self.ready_until:
+            self.waiting = True
             self.hold_budget -= 1
             self.depth += 1
-            return SILENCE
+            return
+        self.waiting = False
         self.started = True
         # Keep independent endpoint clocks bounded if the capture clock runs fast.
         while len(self.queue) > self.depth + 5:
-            self.queue.popleft()
+            skipped = self.queue.popleft()
+            self.history[skipped[0] % len(self.history)] = skipped
             self.skipped += 1
-        self.playhead, packet = self.queue.popleft()
-        return packet
+        # Retain the same immutable packet references, with no additional audio copy.
+        item = self.queue.popleft()
+        self.edge = item[0]
+        self.history[self.edge % len(self.history)] = item
 
 
 class BufferedCapture:
     def __init__(self, route):
         self.route = route
         self.api = self.reader = self.writer = None
-        self.play_latency = 0
         self.lease = None
         self.running = False
 
     def start(self, selection=None):
         self.stop()
-        self.line = DelayLine(self.route.delay_ms, self.route.synchronized)
+        self.line = DelayLine(self.route.delay_ms, self.route.synchronized,
+                              self.route.history_seconds, self.route.lead_ms)
         self.output = TimedQueue()
         self.resampler = StreamResampler(RATE)
         self.level = -120.
@@ -125,7 +180,7 @@ class BufferedCapture:
                                             stream_callback=self._read)
                 self.writer = self.api.open(**opts, output=True, output_device_index=selected[0]["index"],
                                             stream_callback=self._write)
-                self.play_latency = self.writer.get_output_latency()
+                self.line.output_latency = self.writer.get_output_latency()
                 self.running = True
                 self.reader.start_stream()
                 self.writer.start_stream()
@@ -185,4 +240,5 @@ class BufferedCapture:
                 self.api = None
         if hasattr(self, "line"):
             self.line.queue.clear()
+            self.line.history.clear()
             self.output.clear()

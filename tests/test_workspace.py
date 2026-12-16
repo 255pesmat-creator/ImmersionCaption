@@ -37,22 +37,172 @@ try:
     ws = page.workspace
     p = ws.panels
     if sys.argv[1] == 'first':
+        assert w.live.selected_model_id() == 'whisper-base'
+        settings = w.settings_page
+        large = 'whisper-large-v3'
+        combo = settings.default_model_card.combo
+        combo.setCurrentIndex(combo.findData(large))
+        assert w.live.selected_model_id() == 'whisper-base'
+        with patch('app.ui.main_window.is_downloaded', return_value=True), patch.object(w.controller,'load_model') as load:
+            w.start_captioning()
+            assert load.call_args.args[0] == 'whisper-base'
+            w._auto_start = False
+            w.controller.model_id = None
         w.live.open_immersion.click()
         QTest.qWait(450)
         assert ws.active and not ws.docks.isWindow()
+        assert w.live.selected_model_id() == large
+        with patch('app.ui.main_window.is_downloaded',return_value=True), patch.object(w.controller,'load_model') as load:
+            w.start_captioning()
+            assert load.call_args.args[0] == large
+            w._auto_start = False
+            w.controller.model_id = None
+        from app.config import NO_MODEL
+        cfg.set(cfg.defaultModel, NO_MODEL)
+        assert cfg.get(cfg.liveDefault) == 'whisper-base'
+        from app.ui.shortcuts import bindings
+        from PySide6.QtGui import QKeySequence
+        from app.audio.monitor import DelayLine
+        keys = w.settings_page.shortcut_settings
+        assert bindings()["play"] == "Space"
+        keys.editors["play"].setKeySequence(QKeySequence("K"))
+        keys.commit("play")
+        keys.editors["mute"].setKeySequence(QKeySequence("K"))
+        keys.commit("mute")
+        assert bindings()["mute"] == "M"
+        keys.clear("video")
+        assert not bindings()["video"]
+        line = DelayLine(0)
+        line.push(b"start")
+        line.pull()
+        w.controller.timelineChanged.emit(line)
+        page.slider.setFocus()
+        QTest.qWait(100)
+        QTest.keyClick(page.slider, Qt.Key_K)
+        assert list(line.commands)==[("pause",0)]
+        line.pull()
+        assert line.paused
+        w.settings_page.present("Shortcuts")
+        QTest.qWait(100)
+        QTest.keyClick(keys.editors["back"], Qt.Key_K)
+        assert not line.commands
+        w.settings_page.reject()
+        w.controller.timelineChanged.emit(None)
+        w.showMinimized()
+        QTest.qWait(100)
+        assert w.isVisible() and w.isMinimized()
+        w.showNormal()
+        QTest.qWait(100)
+        assert not any(p[k].isVisible() for k in ('video','transport','timeline'))
+        ws.toggle('transport', False)
+        ws.jump.setCurrentIndex(2)
+        ws.crop.setChecked(True)
+        custom = ws.snapshot()
+        ws.apply('Video')
+        assert ws.enabled == {'mixed'} and ws.style_for('mixed') == [24, 0, 1]
+        assert not page.hint.isVisible()
+        assert ws.media_keys == {'video'}
+        from pathlib import Path
+        from app.ui.media_player import LocalPlayer
+        page.media = LocalPlayer(page)
+        ws.attach_player(page.media)
+        page.media.path = Path('sample.mp4')
+        with patch.object(page.media.player, 'hasVideo', return_value=True):
+            ws.reconcile()
+            QTest.qWait(100)
+            assert ws.hover_controls.poll.isActive() and p['transport'].isHidden()
+            assert ws.hover_controls.isAncestorOf(page.media.volume)
+            bar = ws.hover_controls
+            bar.show()
+            assert bar.isVisible()
+            ws.popup.show()
+            assert not bar.isVisible() and not page.media.volume.isVisible()
+            bar.track()
+            assert not bar.isVisible() and ws.popup.isVisible()
+            ws.popup.dismiss()
+            ws.toggle('transport', True)
+            QTest.qWait(100)
+            assert not ws.hover_controls.poll.isActive() and p['transport'].isVisible()
+            assert p['transport'].isAncestorOf(page.media.volume)
+            assert p['transport'].minimumSizeHint().height() <= 34
+            assert ws.docks.dockWidgetArea(p['transport']) == ws.docks.dockWidgetArea(p['mixed'])
+            ws.apply('Video', ws.snapshot())
+            assert 'transport' in ws.media_keys
+            ws.toggle('transport', False)
+            ws.apply('Minimal')
+            QTest.qWait(100)
+            video, mixed, controls = [p[k] for k in ('video', 'mixed', 'transport')]
+            assert video.isHidden() and controls.isVisible()
+            ws.toggle('video', True)
+            QTest.qWait(120)
+            assert video.isVisible() and video.geometry().bottom() < mixed.y()
+            assert mixed.geometry().bottom() < controls.y()
+            assert not ws.hover_controls.poll.isActive()
+            ws.apply('Minimal', ws.snapshot())
+            assert 'video' in ws.media_keys
+            w.resize(910, 735)
+            QTest.qWait(150)
+            from PySide6.QtCore import QPoint
+            def drag(panel, distance):
+                start = panel.geometry().bottomLeft() + QPoint(60, 4)
+                end = start + QPoint(0, distance)
+                QTest.mousePress(ws.docks, Qt.LeftButton, Qt.NoModifier, start)
+                QTest.mouseMove(ws.docks, end, 50)
+                QTest.mouseRelease(ws.docks, Qt.LeftButton, Qt.NoModifier, end)
+                QTest.qWait(100)
+            video_height = video.height()
+            drag(mixed, -40)
+            assert video.height() == video_height
+            controls_height = controls.height()
+            drag(video, 300)
+            assert controls.height() == controls_height and video.height() > video_height
+            video_height = video.height()
+            drag(mixed, 300)
+            assert controls.height() <= 34 and video.height() == video_height
+            ws.apply('Standard')
+            old = ws.snapshot()
+            old.pop('stackedMedia')
+            ws.apply('Minimal', old)
+            assert 'video' not in ws.media_keys
+            ws.toggle('video', True)
+            assert ws.docks.dockWidgetArea(video) == ws.docks.dockWidgetArea(controls)
+            ws.apply('Video')
+        ws.reconcile()
+        assert p['transport'].isVisible() and not ws.hover_controls.poll.isActive()
+        page.media.path = None
+        ws.apply('Standard')
+        assert 'transport' in ws.media_keys
+        ws.apply('Standard', custom)
+        assert 'transport' not in ws.media_keys and ws.jump.currentIndex()==2 and ws.crop.isChecked()
+        ws.apply('Standard')
         assert p['mixed'].isVisible() and not p['summary'].isVisible()
         page.activate(True, True)
         ws.picker.setCurrentIndex(1)
-        assert p['summary'].isVisible() and 'PREVIEW' in p['summary'].text.toPlainText()
+        assert p['summary'].isVisible() and 'Settings → Summary → Download engine' in p['summary'].text.toPlainText()
+        assert not p['summary'].recap_refresh.isEnabled()
         assert not ws.docks.isWindow()
         ws.summary.click()
         assert not p['summary'].isVisible()
         page.slider.setValue(100)
         token = Token(0, 1, '駅', '駅', 'エキ', '名詞', '普通名詞', False)
-        w.controller.stagePhrase.emit(dict(language='ja', text='Station', entries=[(token, ['station'])]))
+        w.controller.stagePhrase.emit(dict(language='ja', text='Station', timings=((0., .8, 0, 1), (1., 2., 1, 3)), entries=[(token, ['station'])]))
         w.controller.final.emit('駅です。', 0., 2.)
         assert 'station' in p['mixed'].text.toPlainText()
         assert 'Station' in p['english'].text.toPlainText()
+        from types import SimpleNamespace
+        clock = SimpleNamespace(caption_position=.3)
+        with patch.object(page.playback, 'timeline', clock):
+            ws.follow_speech()
+            browser = p['mixed'].text
+            assert browser.spoken[0].cursor.selectedText() == 'station'
+            clock.caption_position = .9
+            ws.follow_speech()
+            assert not browser.spoken
+            clock.caption_position = 1.2
+            ws.follow_speech()
+            assert browser.spoken[0].cursor.selectedText() == 'です'
+            cfg.set(cfg.spokenHighlight, False)
+            assert not browser.spoken and not ws.word_clock.isActive()
         p['mixed'].inspect(QUrl('word:0'))
         for _ in range(100):
             QTest.qWait(30)
@@ -164,6 +314,11 @@ try:
         assert not p['dictionary'].isVisible()
         w.live.lang_combo.setCurrentIndex(w.live._languages.index('ja'))
         QTest.qWait(150)
+    else:
+        from app.ui.shortcuts import bindings
+        assert bindings()["play"]=="K" and not bindings()["video"]
+        w.settings_page.shortcut_settings.reset()
+        assert bindings()["play"]=="Space" and bindings()["video"]=="F"
     assert [c.isChecked() for c in w.settings_page.reading_checks.values()] == [True, False, True]
     assert ws.active and ws.current == 'My desk', ws.current
     assert ws.style_for('mixed') == [34,3,2]

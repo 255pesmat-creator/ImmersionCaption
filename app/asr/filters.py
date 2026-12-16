@@ -92,6 +92,10 @@ class HallucinationFilter:
             norm = normalize(text)
             if norm in ("thankyou", "bye", "byebye", "謝謝大家", "谢谢大家") and duration > 1.5 and tr.avg_logprob > -0.5:
                 pass
+            elif (norm == "ご視聴ありがとうございました" and final and duration >= 1.6
+                  and tr.avg_logprob > -.25 and tr.no_speech_prob < .1):
+                # Retain a confidently spoken sign-off in a full-length utterance.
+                pass
             else:
                 return ""
         if final:

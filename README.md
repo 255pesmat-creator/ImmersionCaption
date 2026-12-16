@@ -1,34 +1,34 @@
 # ImmersionCaption
 
-Practice Japanese with audio from your Windows PC. See the original captions, add English hints to selected words, or show a full English translation alongside them.
+Practice Japanese with English help while watching a video, listening to a podcast or following live audio. Save words with the sentence you heard, then review them locally or send them to Anki.
 
-**[Download Setup for Windows x64](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.9.2/ImmersionCaption-0.9.2-Setup.exe)** · [Core ZIP and checksums](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.9.2)
+**[Windows playtest · 0.13.3 Alpha](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.13.3-alpha)** · [Stable release](https://github.com/255pesmat-creator/ImmersionCaption/releases/latest) · [First session](START-HERE.txt) · [Give feedback](https://github.com/255pesmat-creator/ImmersionCaption/issues/new?template=playtest.md)
 
-## First session
+![Japanese captions with inline English hints and readings](docs/immersion.png)
 
-1. Run the installer. Setup installs for your Windows account and creates a Start menu entry and an optional desktop shortcut. No Python installation is needed.
-2. Choose Japanese to install dictionary and reading tools. Add Mei for offline pronunciation. Select Live for immediate listening. The separate synchronized mode requires VB-CABLE.
-3. Select **Automatic → Set up** or choose a smaller speech model. Large V3 and the NVIDIA libraries can require about 4 GB of downloads. Watch progress in Models. Setup tests the loaded model with a synthetic Japanese clip.
-4. Open **Immersion**, select system audio and press **Start** while Japanese speech is playing. Hover over a word for a preview or click for the dictionary. Press **Listen** for a synthesized reading.
-5. Adjust hint density in the session bar. Stop capture when finished.
+## Getting started
 
-## Installation and upgrades
+1. Download the **Portable ZIP** and extract it to a writable folder, or run **Setup** for your Windows account. Both builds are unsigned. Compare the SHA-256 hash of the download with the release checksums. Python is included.
+2. Pick Japanese, Live and Whisper Base for a first session. The app downloads study tools and speech recognition separately. Larger models need more memory and disk space.
+3. Open an audio or video file in Immersion. Choose a layout, adjust the hint density and toggle furigana or spoken-word highlighting. Hover to look up a word. Click to keep its definition visible.
+4. Save a word from the dictionary or right-click a completed caption to save the whole sentence. Open **Saved** to edit notes and meanings, hear the sentence or trim the word recording.
+5. Optional. Choose **Cards & deck** to preview a card, then export an Anki package. For direct sending, install [AnkiConnect](https://ankiweb.net/shared/info/2055492159), restart Anki and choose a test deck. Shift-click for a range or Ctrl-click to select individual cards. Clear filters to send the entire library.
 
-- **Setup** is recommended. Close the app and run a newer installer in the same folder to update. Windows Settings → Apps removes the application and keeps your profile.
-- **Core ZIP** contains the same application without installation. Extract the whole folder before opening ImmersionCaption.exe.
-- **Pack downloads** installs Japanese and Mei on demand. For offline installation, select the [unchanged v0.9.1 release archives](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.9.1) using Install from ZIP. Restart after adding Japanese from Settings. The first-launch wizard loads new packs immediately.
-- **Upgrading from the previous Windows ZIP** reuses normal Windows profile settings, downloaded models and GPU support. If the previous copy bundled Japanese or Mei, install them once from Pack downloads. Separate portable profiles remain separate.
-- **Settings → About** checks GitHub for updates. Daily startup checks are optional. Installing an update requires you to open the release and run the installer.
+![Customizable Anki card with a Japanese word and sentence](docs/cards.png)
 
-Keep portable paths short. Windows may fail to load native pronunciation libraries in deeply nested folders. See [the setup guide](START-HERE.txt) for audio routing and troubleshooting.
+## Requirements and limitations
 
-## Audio, privacy and limitations
+- Windows 10 or 11 x64 with an audio output. A CPU can run Base (about 150 MB of model data). A compatible NVIDIA GPU can speed up larger models. Allow several GB for Large V3 and acceleration libraries. Performance depends on your hardware and other running programs.
+- Live audio and local files work without a virtual audio driver. Synchronized system capture requires [VB-CABLE](https://vb-audio.com/Cable/) and a 48 kHz stereo output. If you enable automatic routing, Stop should restore the previous output. Check Windows audio settings if playback goes silent.
+- [Discussion summaries](app/summary/README.md) use a separate CPU runtime and Qwen3 model (about 1.1 GB). They are disabled by default. Optional native recordings and the Mei voice are in Settings → Languages.
+- Captions, definitions, timing and summaries can contain mistakes. Review saved material before studying it. Japanese is the featured learning pack and English is the assistance language.
+- Updating from 0.9.2? Back up both profile folders first. Install Japanese 1.5.1 from Settings → Languages if prompted. Older packs and settings can remain on disk. The stable update channel skips alpha builds.
 
-Live mode works without a virtual audio cable. Optional synchronized mode buffers audio for 9–12 seconds while captions are processed. It requires a separately installed VB-CABLE driver and compatible 48 kHz stereo devices. It does not delay video. Read the [audio setup guide](START-HERE.txt) before enabling automatic Windows output switching.
+## Privacy and storage
 
-Transcription, dictionary lookup and synthesis run locally. Setup and pack downloads need an internet connection. System audio can include sounds from other apps. The app saves transcript history on disk. Windows builds use the ImmersionCaption folders under %APPDATA% and %LOCALAPPDATA%. Create an empty ImmersionCaption.portable file next to the executable before launch for a separate profile.
+Speech recognition and optional summaries run locally. Setup, component downloads and optional update checks contact their download hosts. Direct Anki export connects to AnkiConnect on this PC. Anki has its own sync settings. History, notes and saved recordings can contain personal information. Exported files can include notes and recordings.
 
-Machine translations, word boundaries and pitch can be inaccurate. Discussion summaries are a preview. This is an early, unsigned Windows release.
+Setup stores data in %APPDATA%\ImmersionCaption and %LOCALAPPDATA%\ImmersionCaption. Uninstalling leaves that data in place. Portable keeps its profile beside the executable when writable. Keep the portable marker file and back up the entire folder before replacing it. Do not share a used portable directory. Share the original release ZIP.
 
 ## Run from source
 
@@ -55,13 +55,7 @@ Install Inno Setup 6, prepare the Python environment and dictionary as above, an
 .\.venv\Scripts\python.exe tools/release.py
 ```
 
-The script runs the tests and builds an installer, Core ZIP and SHA256.txt in a new version directory under dist. It refuses to replace an existing build. The language pack catalog pins the separate Japanese and voice releases. See the [language pack guide](app/immersion/README.md).
-
-For maintainers, update the version, README, release notes and setup guide together. Verify a fresh install, upgrade, uninstall and relaunch. Push the tested commit and its matching v-prefixed tag to the project repository. With GitHub CLI authenticated, run the following command from that clean checkout to create a draft, upload and verify the three files, then publish the release.
-
-```powershell
-.\.venv\Scripts\python.exe tools/release.py --publish
-```
+This builds Setup, the portable ZIP and checksums. The app pins separately hosted language and voice archives by digest. For this alpha the Japanese archive is a separate release asset. See [language pack architecture](app/immersion/README.md).
 
 ## Credits and license
 

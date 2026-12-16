@@ -18,6 +18,7 @@ class Transcript:
     avg_logprob: float = 0.0
     compression_ratio: float = 1.0
     segments: list[tuple[float, float, str]] = field(default_factory=list)
+    words: tuple = ()
 
 
 class OutOfMemory(RuntimeError):

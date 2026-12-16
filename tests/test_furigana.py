@@ -62,7 +62,57 @@ w.show()
 try:
     QTest.qWait(350)
     d = w.settings_page
+    assert cfg.get(cfg.spokenHighlight)
+    w.switchTo(w.live)
+    QTest.qWait(350)
+    words = w.live.words
+    w.controller.final.emit("映画です。", 0., 2.)
+    if phase == "absent":
+        assert w.live.view.isVisible() and not words.isVisible()
+        assert not words.quick.isVisible()
+    if phase == "first":
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QCursor
+        b = words.text
+        def wait_for(predicate):
+            for _ in range(300):
+                if predicate():
+                    return
+                QTest.qWait(30)
+            assert predicate()
+        wait_for(lambda: b.readings.offsets)
+        from PySide6.QtGui import QFontInfo
+        old_size = cfg.get(cfg.captionFontSize)
+        for size in (36, old_size):
+            cfg.set(cfg.captionFontSize, size)
+            cur = b.textCursor()
+            for index in (1, 2):
+                cur.setPosition(index)
+                assert QFontInfo(cur.charFormat().font()).pixelSize() == QFontInfo(w.live.view.font_).pixelSize()
+        b.selectAll()
+        assert b.createMimeDataFromSelection().text() == "映画です。"
+        b.setTextCursor(b.cursorForPosition(QPoint(0,0)))
+        pt = QPoint(12,25)
+        QCursor.setPos(b.viewport().mapToGlobal(pt))
+        QTest.mouseMove(b.viewport(),pt)
+        wait_for(words.popup.isVisible)
+        assert "映画" in words.popup.info.text()
+        w.captions.set_partial("次", "")
+        assert b.target_at(QPoint(10,b.viewport().height()-5)) is None
+        w.controller.final.emit("次です。", 2., 3.)
+        assert words.popup.isVisible() and len(b.lines)==2
+        words.quick.dictionary.click()
+        assert not words.popup.isVisible() and not w.immersion.quick.dictionary.isChecked()
+        QCursor.setPos(b.viewport().mapToGlobal(pt))
+        QTest.mouseClick(b.viewport(), Qt.LeftButton, pos=pt)
+        wait_for(words.popup.isVisible)
+        assert words.popup.listen.isVisible() and words.popup.checks.isVisible()
+        words.popup.dismiss()
+        words.quick.dictionary.click()
+    w.captions.clear()
     if phase == 'absent':
+        assert not w.immersion.quick.readings and w.immersion.quick.dictionary.isHidden()
+        assert not w.immersion.quick.highlight.isHidden()
         assert not MODULES and not d.annotation_controls and not d.vocabulary_controls
         assert 'Captions' not in d.tabs and 'Dictionary' not in d.tabs and 'Vocabulary' not in d.tabs
     else:
@@ -82,8 +132,7 @@ try:
         c = d.annotation_controls['ja']
         assert len(c) == 5 and all(widget.isVisible() for widget in c.values())
         if phase == 'first':
-            assert not c['enabled'].isChecked()
-            c['enabled'].click()
+            assert c['enabled'].isChecked()
             c['script'].setCurrentText('Katakana')
             c['size'].setValue(65)
             c['opacity'].setValue(75)
@@ -118,7 +167,19 @@ try:
         assert original.readings.offsets and mixed.readings.offsets
         c['enabled'].click()
         assert mixed.toPlainText() == sentence and not original.readings.offsets
-        c['enabled'].click()
+        quick = p.quick
+        assert not quick.readings['ja'].isChecked()
+        quick.readings['ja'].click()
+        assert c['enabled'].isChecked() and original.readings.offsets and mixed.readings.offsets
+        assert all(b.toolTip() for b in (quick.readings['ja'], quick.dictionary, quick.highlight))
+        quick.dictionary.click()
+        assert not d.hover_preview.isChecked() and not cfg.get(cfg.hoverPreview)
+        d.hover_preview.click()
+        assert quick.dictionary.isChecked()
+        quick.highlight.click()
+        assert not cfg.get(cfg.spokenHighlight)
+        cfg.set(cfg.spokenHighlight, True)
+        assert quick.highlight.isChecked()
         c['feeds'].setCurrentText('Immersion')
 finally:
     w.close()

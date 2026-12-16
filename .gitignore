@@ -28,3 +28,6 @@ app/i18n/*.ts.bak
 *.log
 /delay-*.txt
 /delay-report.md
+
+# Locally saved examples and speech clips
+/saved.sqlite3*

@@ -582,7 +582,7 @@ class ModelsPage(QWidget):
                 self.cards[info.id] = card
             self.cards_layout.addWidget(card)
             card.setVisible(self.advanced.isChecked() or info.id in PRESETS or
-                            info.id in (cfg.get(cfg.modelId), cfg.get(cfg.defaultModel)))
+                            info.id in (cfg.get(cfg.modelId), cfg.get(cfg.defaultModel), cfg.get(cfg.livePrevious), cfg.get(cfg.liveDefault)))
         self.empty.setVisible(not models)
 
     def _drop_card(self, model_id: str) -> None:

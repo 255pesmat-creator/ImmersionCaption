@@ -59,6 +59,8 @@ class CaptionEvent:
     language: str | None = None
     decode_time: float = 0.0
     audio: np.ndarray | None = field(default=None, repr=False, compare=False)
+    words: tuple = ()
+    clip: bytes = field(default=b"", repr=False, compare=False)
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +262,11 @@ class StreamingTranscriber:
         rest_frames, rest_probs = utt.frames[cut:], utt.probs[cut:]
         utt.frames, utt.probs = utt.frames[:cut], utt.probs[:cut]
         events = self._finalize(force=True)
+        # A forced cut is not a conversational turn. Feeding the previous
+        # chunk back can make Whisper invent a reply across a repeated passage.
+        # Keep the configured base prompt and the detected language.
+        self.prompt_history = ""
+        self.filter.reset()  # Adjacent chunks can contain a genuine repetition.
         self._utt = _Utterance(start_pos=utt.start_pos + cut * FRAME, frames=rest_frames, probs=rest_probs,
                                language=utt.language)
         self.stabilizer.reset()
@@ -359,4 +366,5 @@ class StreamingTranscriber:
         self._prompt_language = language
         return [CaptionEvent("final", text=text, start=utt.start_pos / SR, end=end_pos / SR,
                              latency=latency, language=language, decode_time=cost,
-                             audio=audio if self.retain_final_audio and not self._translate else None)]
+                             clip=(np.clip(audio, -1., 1.) * 32767).astype("<i2").tobytes() if text else b"",
+                             words=getattr(tr, "words", ()), audio=audio if self.retain_final_audio and not self._translate else None)]

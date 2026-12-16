@@ -23,6 +23,7 @@ from qfluentwidgets import (
 from .asr.textconv import CHINESE_OFF, CHINESE_OUTPUTS, CHINESE_SIMPLIFIED, CHINESE_TRADITIONAL
 from .core.keywords import FUZZY
 from .paths import config_file
+from . import native_packs
 
 # Caption fonts drawn the way Traditional and Simplified Chinese readers expect.
 TRADITIONAL_FONT, SIMPLIFIED_FONT = "Microsoft JhengHei UI", "Microsoft YaHei UI"
@@ -89,6 +90,9 @@ class Config(QConfig):
     # Follow the system theme by default (QConfig's own default is light).
     themeMode = OptionsConfigItem("QFluentWidgets", "ThemeMode", Theme.AUTO, OptionsValidator(Theme), EnumSerializer(Theme))
     micaEnabled = ConfigItem("Appearance", "MicaEnabled", is_win11(), BoolValidator())
+    # Native assistance is selected once on startup, independently of UI and ASR.
+    nativeLanguage = OptionsConfigItem("Assistance", "NativeLanguage", native_packs.DEFAULT.code,
+                                       OptionsValidator(list(native_packs.PACKS)))
     # The UI language: "auto" (Windows' language list), "en", or a translation's locale such as "zh_TW"
     # (app/i18n.py). It applies when the app starts.
     uiLanguage = ConfigItem("Appearance", "Language", "auto")
@@ -99,11 +103,13 @@ class Config(QConfig):
     updateChecks = ConfigItem("General", "CheckUpdates", False, BoolValidator())
     lastCheck = ConfigItem("General", "LastReleaseCheck", "")
     setupDone = ConfigItem("General", "SetupDone", False, BoolValidator())
-    # Minimizing hides the window; the tray icon brings it back. The first time, a tray message says so.
-    minimizeToTray = ConfigItem("General", "MinimizeToTray", True, BoolValidator())
+    # Require explicit consent even in profiles that inherited the old tray default.
+    minimizeToTray = ConfigItem("General", "TrayOptIn", False, BoolValidator())
     trayHintShown = ConfigItem("General", "TrayHintShown", False, BoolValidator())
 
     # Live captions
+    liveDefault = ConfigItem("ASR", "LiveDefault", "whisper-base")
+    livePrevious = ConfigItem("Live", "PreviousModel", "whisper-base")
     modelId = ConfigItem("Live", "Model", DEFAULT_MODEL)
     language = ConfigItem("Live", "Language", "auto")
     captureSelection = ConfigItem("Live", "CaptureSelection", {}, DictValidator())
@@ -115,9 +121,13 @@ class Config(QConfig):
     buffered = ConfigItem("Audio", "Buffered", False, BoolValidator())
     synchronized = ConfigItem("Audio", "Synchronized", False, BoolValidator())
     outputName = ConfigItem("Audio", "OutputName", "")
+    shortcuts = ConfigItem("General", "Shortcuts", {}, DictValidator())
+    mediaVolume = RangeConfigItem("Audio", "MediaVolume", 65, RangeValidator(0, 100))
+    replaySeconds = OptionsConfigItem("Audio", "ReplaySeconds", 120, OptionsValidator([30, 60, 120]))
     delayMs = RangeConfigItem("Audio", "DelayMs", 2000, RangeValidator(0, 5000))
     leadMs = RangeConfigItem("Audio", "LeadMs", 300, RangeValidator(0, 1000))
     workspaces = ConfigItem("Workspace", "LastLayouts", {}, DictValidator())
+    spokenHighlight = ConfigItem("Workspace", "SpokenHighlight", True, BoolValidator())
     savedLayouts = ConfigItem("Workspace", "SavedLayouts", {}, DictValidator())
     annotations = ConfigItem("Immersion", "CaptionReadings", {}, DictValidator())
     hoverPreview = ConfigItem("Immersion", "HoverPreview", True, BoolValidator())
@@ -130,6 +140,10 @@ class Config(QConfig):
     density = RangeConfigItem("Immersion", "Density", 10, RangeValidator(0, 100))
     studyOriginal = ConfigItem("Immersion", "Original", False, BoolValidator())
     studyMixed = ConfigItem("Immersion", "Mixed", True, BoolValidator())
+    summaryPriority = OptionsConfigItem("Summary", "Performance", "Balanced",
+                                        OptionsValidator(["Balanced", "Responsive", "Conservative"]))
+    summaryIdle = OptionsConfigItem("Summary", "IdleMinutes", 5, OptionsValidator([5, 1, 10, 30]))
+    summaryEnabled = ConfigItem("Summary", "Enabled", False, BoolValidator())
     studyEnglish = ConfigItem("Immersion", "English", False, BoolValidator())
     autoRoute = ConfigItem("Immersion", "AutoRouteWindowsPlayback", False, BoolValidator())
 
@@ -199,6 +213,7 @@ except (OSError, ValueError):
 if _saved is not None and not isinstance(_saved, dict):
     _saved = {}
 qconfig.load(str(config_file()), cfg)
+native = native_packs.resolve(cfg.get(cfg.nativeLanguage))
 if _saved is None:
     _first_run_defaults()
 else:

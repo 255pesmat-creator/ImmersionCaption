@@ -106,6 +106,25 @@ BASE = int(QTextFormat.UserProperty)
 LABEL, SCALE, OPACITY = BASE + 1, BASE + 2, BASE + 3
 
 
+def paint_emphasis(painter, font, value, x, baseline, width):
+    """Enlarge the glyphs within their existing advance, without reflowing the line."""
+    if width <= 0 or not value:
+        return
+    face = QFont(font)
+    px = max(1, QFontInfo(font).pixelSize())
+    face.setPixelSize(px + max(1, round(px * .06)))
+    face.setWeight(QFont.Bold)
+    advance = QFontMetricsF(face).horizontalAdvance(value)
+    if not advance:
+        return
+    painter.save()
+    painter.setFont(face)
+    painter.translate(x + width / 2, baseline)
+    painter.scale(min(1., width / advance), 1.)
+    painter.drawText(QPointF(-advance / 2, 0), value)
+    painter.restore()
+
+
 class ReadingObject(QPyTextObject):
     """One inline object per annotated run, so a line wrap keeps the pair together."""
     def __init__(self, browser):
@@ -138,7 +157,10 @@ class ReadingObject(QPyTextObject):
                 painter.setOpacity(fmt.property(OPACITY)/100)
             painter.setFont(face)
             value = fmt.property(key)
-            painter.drawText(QPointF(rect.center().x()-metrics.horizontalAdvance(value)/2, y), value)
+            if key == BASE and any(a <= pos < b for a, b, _ in self.browser.emphasis):
+                paint_emphasis(painter, face, value, rect.left(), y, rect.width())
+            else:
+                painter.drawText(QPointF(rect.center().x()-metrics.horizontalAdvance(value)/2, y), value)
         painter.restore()
 
     def apply(self, rows):

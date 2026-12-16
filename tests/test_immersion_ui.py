@@ -125,9 +125,26 @@ try:
     event = CaptionEvent('final', text='同期', language='ja', start=0., end=6.)
     controller._schedule(sync, -.3, event, {'text': 'sync', 'entries': []})
     assert live.captions.finals[-1] != '同期'
+    controller.worker.playbackStarted.emit(sync)
+    sync.written = 225
+    strip = study.playback
+    strip.refresh()
+    assert strip.timer.isActive() and strip.bar.value() == 500
+    assert "4.5 s" in strip.delay.text()
+    study.workspace.meter.click()
+    assert not strip.timer.isActive() and not study.workspace.snapshot()["timeline"]
+    study.workspace.meter.click()
+    sync.paused = True
+    sync.written = 450
+    controller._present()
+    assert live.captions.finals[-1] != '同期'
+    sync.paused = False
+    controller.timelineChanged.emit(None)
+    assert strip.isHidden() and not strip.timer.isActive()
     sync.written = 435
     controller._present()
     assert live.captions.finals[-1] == '同期'
+    assert live.captions.spans[live.captions.final_count] == (0., 6.)
     assert study.display.english.finals[-1] == 'sync'
     study.freeze.click()
     controller.partial.emit('new text', '')

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+from itertools import islice
 import logging
 
 import numpy as np
@@ -60,7 +61,7 @@ class FasterWhisperBackend(ASRBackend):
             condition_on_previous_text=False,
             without_timestamps=True,
             vad_filter=False,
-            word_timestamps=False,
+            word_timestamps=bool(final and not translate and getattr(self, "word_timestamps", False)),
             suppress_blank=True,
             log_progress=False,
         )
@@ -72,7 +73,14 @@ class FasterWhisperBackend(ASRBackend):
             opts.update(beam_size=1, best_of=1, temperature=0.0)
         try:
             segments, info = self.model.transcribe(audio, **opts)
-            segments = list(segments)
+            # The streaming engine has already cut a complete utterance. With
+            # segment timestamps disabled, one Whisper window yields one text
+            # segment including all aligned words. Iterating again can seek to
+            # the final word end and transcribe the trailing silence as speech.
+            if opts["word_timestamps"] and opts["without_timestamps"] and audio.size <= 30 * 16000:
+                segments = list(islice(segments, 1))
+            else:
+                segments = list(segments)
         except Exception as exc:  # noqa: BLE001
             if is_oom_error(exc):
                 raise OutOfMemory(str(exc)) from exc
@@ -93,5 +101,6 @@ class FasterWhisperBackend(ASRBackend):
             no_speech_prob=no_speech,
             avg_logprob=avg_lp,
             compression_ratio=comp,
+            words=tuple((w.start, w.end, w.word) for s in segments for w in getattr(s, "words", None) or ()),
             segments=[(s.start, s.end, s.text) for s in segments],
         )

@@ -30,7 +30,7 @@ from qfluentwidgets import (
 
 from .. import APP_NAME, LICENSES_URL, REPO_URL, __version__
 from ..immersion.languages import MODULES
-from ..config import NO_MODEL, PREVIOUS_MODEL, cfg, is_win11
+from ..config import NO_MODEL, PREVIOUS_MODEL, cfg, is_win11, native
 from ..i18n import AUTO_LANGUAGE, available_languages
 from ..models.catalog import is_default_catalog, load_catalog
 from ..models.storage import models_dir
@@ -120,9 +120,10 @@ class LanguageCard(SettingCard):
 class DefaultModelCard(SettingCard):
     """The model loaded at start-up: none, the one used last time, or one of the current model list."""
 
-    def __init__(self, parent=None):
-        super().__init__(FluentIcon.ROBOT, self.tr("Default model"),
-                         self.tr("Loaded when the app starts (if it is downloaded)"), parent)
+    def __init__(self, parent=None, live=False):
+        self.setting = cfg.liveDefault if live else cfg.defaultModel
+        super().__init__(FluentIcon.ROBOT, "Live Captions default" if live else "Immersion default",
+                         "Fast transcription · Base recommended" if live else "Translation and study · Large V3 recommended", parent)
         self.combo = ComboBox(self)
         self.combo.setMinimumWidth(220)
         self.hBoxLayout.addWidget(self.combo, 0, Qt.AlignmentFlag.AlignRight)
@@ -139,16 +140,16 @@ class DefaultModelCard(SettingCard):
         from ..asr.calibration import PRESETS
         for m in load_catalog():
             if not cfg.get(cfg.advancedModels) and m.id not in PRESETS and m.id not in (
-                    cfg.get(cfg.modelId), cfg.get(cfg.defaultModel)):
+                    cfg.get(cfg.modelId), cfg.get(cfg.defaultModel), cfg.get(cfg.livePrevious), cfg.get(cfg.liveDefault)):
                 continue
             self.combo.addItem(m.name, userData=m.id)
-        index = self.combo.findData(cfg.get(cfg.defaultModel))
+        index = self.combo.findData(cfg.get(self.setting))
         self.combo.setCurrentIndex(index)  # -1 (shows nothing) for a model that was removed from the list
         self.combo.blockSignals(False)
 
     def _on_index(self, index: int) -> None:
         if index >= 0:
-            cfg.set(cfg.defaultModel, self.combo.itemData(index))
+            cfg.set(self.setting, self.combo.itemData(index))
 
 
 class SettingsPage(QDialog):
@@ -185,7 +186,7 @@ class SettingsPage(QDialog):
         self.tabs = {}
         self.sections = {}
         self.pack_tabs = {}
-        categories = ["General", "Languages", "Pack downloads", "Appearance", "Workspace", "Transcription", "Audio"]
+        categories = ["General", "Languages", "Pack downloads", "Appearance", "Workspace", "Shortcuts", "Transcription", "Audio", "Summary"]
         groups = {"General": "APPLICATION", "Transcription": "PROCESSING", "Advanced": "SYSTEM"}
         titles = {"Transcription": "Speech & Translation"}
         for code, module in MODULES.items():
@@ -244,18 +245,22 @@ class SettingsPage(QDialog):
         from .exclusions import VocabularyManager
         note("Languages", "This selects the language you hear. Speech recognition works without a study pack. "
              "Change the app interface in General.")
+        note("Languages", f"Native language · {native.name} (built in)")
         self.support = CaptionLabel(self)
         self.sections["Languages"].addWidget(self.support)
         header = QHBoxLayout()
         header.addWidget(TitleLabel("Language packs", self))
         header.addStretch()
-        self.browse_packs = PrimaryPushButton("Download language packs", self)
+        self.browse_packs = PrimaryPushButton("Pack downloads", self)
         self.browse_packs.clicked.connect(lambda: self.select("Pack downloads"))
         header.addWidget(self.browse_packs)
         self.sections["Languages"].addLayout(header)
-        note("Languages", "Restart after changing a language pack. Voice changes apply immediately. "
+        note("Languages", "Restart after changing a language pack. Voices and recordings update immediately. "
              "Disabling a pack keeps your preferences.")
         self.sections["Pack downloads"].addWidget(TitleLabel("Pack downloads", self))
+        summary_link = PushButton("Discussion summary · Manage local engine", self)
+        summary_link.clicked.connect(lambda: self.select("Summary"))
+        self.sections["Pack downloads"].addWidget(summary_link)
         self.downloads = Downloads(CATALOG, self)
         study.voiceRequested.connect(self.offer_voice)
         self.sections["Pack downloads"].addWidget(self.downloads)
@@ -269,12 +274,12 @@ class SettingsPage(QDialog):
             self.release_panels.append(panel)
             self.sections["Languages"].addWidget(panel)
             self.downloads.changed.connect(panel.refresh)
-        self.empty_packs = CaptionLabel("No language packs installed. Select Download language packs to get started.", self)
+        self.empty_packs = CaptionLabel("No language packs installed. Select Pack downloads to get started.", self)
         self.empty_packs.setWordWrap(True)
         self.sections["Languages"].addWidget(self.empty_packs)
         if not any(item.component for item in CATALOG):
             note("Languages", "No optional components are available for this release.")
-        note("Transcription", "Translation output is English. Enable the English panel in Layout → Edit layout and modules. "
+        note("Transcription", f"Translation output is {native.name}. Enable the {native.name} panel in Layout → Edit layout and modules. "
              "For translation, choose a multilingual model such as large-v3.")
         self.reading_checks = {}
         for code, module in MODULES.items():
@@ -298,7 +303,8 @@ class SettingsPage(QDialog):
             if tab == "Dictionary":
                 self.hover_preview = CheckBox("Show translations on hover for all languages", self)
                 self.hover_preview.setChecked(cfg.get(cfg.hoverPreview))
-                self.hover_preview.toggled.connect(lambda on: cfg.set(cfg.hoverPreview, on))
+                cfg.hoverPreview.valueChanged.connect(self.hover_preview.setChecked)
+                self.hover_preview.clicked.connect(lambda on: cfg.set(cfg.hoverPreview, on))
                 section.addWidget(self.hover_preview)
                 note(tab, "Words still enlarge on hover. Click a word to open the dictionary at any time.")
             note(tab, "Choose which readings appear in hover previews and the dictionary panel.")
@@ -343,6 +349,11 @@ class SettingsPage(QDialog):
         study.slider.valueChanged.connect(self.sync_language)
         study.live.languageChanged.connect(self.sync_language)
         self.sync_language()
+        from .shortcuts import ShortcutSettings
+        from .summary_settings import SummarySettings
+        self.summary_panel = SummarySettings(parent.summary_service, self)
+        self.sections["Summary"].addWidget(self.summary_panel)
+        self.shortcut_settings = ShortcutSettings(self.sections["Shortcuts"], self)
         self.sections["Audio"].addWidget(study.buffer)
         study.buffer.show()
         self.sections["Audio"].addWidget(study.routing)
@@ -351,6 +362,15 @@ class SettingsPage(QDialog):
         study.auto_route.setVisible(study.buffer.isChecked())
         note("Audio", "Buffered audio applies to sessions started in Immersion. Stop the session before changing "
              "routing. Synchronized playback uses a calibrated delay and completed captions.")
+        self.sections["Audio"].addWidget(QLabel("Replay history", self))
+        history = ComboBox(self)
+        for seconds in (30, 60, 120):
+            history.addItem(f"{seconds} seconds", userData=seconds)
+        history.setCurrentIndex((30, 60, 120).index(cfg.get(cfg.replaySeconds)))
+        history.currentIndexChanged.connect(lambda _: cfg.set(cfg.replaySeconds, history.currentData()))
+        self.sections["Audio"].addWidget(history)
+        note("Audio", "Buffered sessions keep audio in memory until Stop. Pause keeps capturing. "
+             "Older audio expires when history fills. Changes apply on next Start.")
         note("Workspace", "Use Layout → Edit layout and modules in Immersion to position panels and change their text.")
         self._restore = []
         self.finished.connect(self.restore_controls)
@@ -374,7 +394,7 @@ class SettingsPage(QDialog):
                                            self.tr("Restore window size, position and the last caption view on launch"),
                                            cfg.rememberWindow, g))
         g.addSettingCard(SwitchSettingCard(FluentIcon.MINIMIZE, self.tr("Minimize to tray"),
-                                           self.tr("Minimizing hides the window. Click the tray icon to bring it back"),
+                                           self.tr("Off keeps the app on the taskbar. When on, use the tray icon to restore or quit."),
                                            cfg.minimizeToTray, g))
         self.language_card = LanguageCard(g)
         self.language_card.changed.connect(self.languageChanged)
@@ -408,9 +428,16 @@ class SettingsPage(QDialog):
                                            self.tr("Mouse clicks pass through the overlay to the window below"),
                                            cfg.overlayClickThrough, g))
         self.sections["Workspace"].addWidget(g)
+        g = SettingCardGroup(self.tr("Immersion playback"), container)
+        g.addSettingCard(SwitchSettingCard(FluentIcon.FONT_SIZE, self.tr("Highlight spoken words"),
+                                          self.tr("Follows new Original and Immersion captions in files and synchronized audio"),
+                                          cfg.spokenHighlight, g))
+        self.sections["Workspace"].addWidget(g)
 
         # Speech recognition
         g = SettingCardGroup(self.tr("Speech recognition"), container)
+        self.live_model_card = DefaultModelCard(g, live=True)
+        g.addSettingCard(self.live_model_card)
         self.default_model_card = DefaultModelCard(g)
         g.addSettingCard(self.default_model_card)
         self.device_card = ComboBoxSettingCard(
@@ -493,7 +520,6 @@ class SettingsPage(QDialog):
         def change(field, value):
             key = f"{module.code}.{field}"
             cfg.set(cfg.annotations, {**cfg.get(cfg.annotations), key: value})
-            self.study.workspace.draw()
 
         for field, spec in schema.items():
             if field == "title":
@@ -503,7 +529,9 @@ class SettingsPage(QDialog):
             if isinstance(default, bool):
                 control = CheckBox(label, self)
                 control.setChecked(value)
-                control.toggled.connect(lambda on, k=field: change(k, on))
+                control.clicked.connect(lambda on, k=field: change(k, on))
+                cfg.annotations.valueChanged.connect(
+                    lambda _, c=control, k=field: c.setChecked(options(module)[k]))
                 section.addWidget(control)
             else:
                 row = QHBoxLayout()
@@ -579,6 +607,7 @@ class SettingsPage(QDialog):
 
     def refresh_models(self) -> None:
         """The model list changed: update the default-model choice and the Reset button."""
+        self.live_model_card.refresh_models()
         self.default_model_card.refresh_models()
         self.reset_card.button.setEnabled(not is_default_catalog())
 
