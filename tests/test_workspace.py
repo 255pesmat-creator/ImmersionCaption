@@ -108,11 +108,99 @@ try:
         ws.attach_player(page.media)
         page.media.path = Path('sample.mp4')
         with patch.object(page.media.player, 'hasVideo', return_value=True):
+            page.supported = True
+            from PySide6.QtCore import QPoint
+            slider = page.media.slider
+            slider.setEnabled(True)
+            slider.resize(600,26)
+            slider.setRange(0,100000)
+            with patch.object(page.media,'seek') as seek:
+                QTest.mouseClick(slider,Qt.LeftButton,Qt.NoModifier,slider.rect().center())
+                assert seek.call_count == 1 and abs(seek.call_args.args[0]-50000)<1800, seek.call_args_list
+                seek.reset_mock()
+                QTest.mousePress(slider,Qt.LeftButton,Qt.NoModifier,QPoint(slider.width()//4,8))
+                QTest.mouseRelease(slider,Qt.LeftButton,Qt.NoModifier,QPoint(3*slider.width()//4,8))
+                assert seek.call_count == 1 and 65000<seek.call_args.args[0]<85000, seek.call_args_list
+            ws.apply("Movie mode")
+            QTest.qWait(100)
+            assert ws.movie.isFullScreen() and page.media.video.window() == ws.movie
+            w.controller.stagePhrase.emit(dict(language='ja',text='Film',entries=[]))
+            w.controller.final.emit('映画',0.,1.)
+            assert ws.movie.caption.text.toPlainText() and ws.movie.caption.isVisible()
+            movie = ws.movie
+            with patch.object(w.playback_keys, 'invoke') as invoke:
+                movie.hide_pointer(True)
+                assert page.media.video.cursor().shape() == Qt.BlankCursor
+                QTest.mouseClick(page.media.video, Qt.LeftButton)
+                QTest.qWait(app.doubleClickInterval()+80)
+                invoke.assert_called_once_with("play")
+                assert not movie.pointer_hidden
+                QTest.mouseClick(movie.caption.text.viewport(), Qt.RightButton)
+                invoke.assert_called_once_with("play")
+            movie.activateWindow()
+            movie.setFocus()
+            QTest.qWait(50)
+            QTest.keyClick(movie, Qt.Key_Plus, Qt.ShiftModifier)
+            assert cfg.get(cfg.movieSize) == 110, (app.focusWidget(), app.activeWindow(), w.playback_keys.actions, page.active, app.activePopupWidget())
+            QTest.keyClick(movie, Qt.Key_Minus, Qt.KeypadModifier)
+            assert cfg.get(cfg.movieSize) == 100
+            movie.buttons[1].click()
+            from PySide6.QtWidgets import QSpinBox, QFontComboBox
+            movie.editor.findChild(QSpinBox).setValue(130)
+            assert cfg.get(cfg.movieSize) == 130
+            font = movie.editor.findChild(QFontComboBox)
+            from PySide6.QtGui import QFont
+            font.currentFontChanged.emit(QFont("Yu Gothic"))
+            assert cfg.get(cfg.movieFont) == "Yu Gothic"
+            movie.editor.accept()
+            movie.activateWindow()
+            QTest.qWait(50)
+            ws.movie.cycle()
+            assert ws.movie.caption.text.toPlainText() == '映画'
+            ws.movie.cycle()
+            assert ws.movie.caption.text.toPlainText() == 'Film', ws.movie.caption.text.toPlainText()
+            page.media.player.positionChanged.emit(2999)
+            assert ws.movie.caption.isVisible()
+            page.media.player.positionChanged.emit(3000)
+            assert not ws.movie.caption.isVisible()
+            with patch.object(page.media.player, 'position', return_value=3500):
+                ws.movie.cycle()
+                assert movie.key is None and not movie.caption.isVisible()
+                ws.draw()
+                assert not movie.caption.isVisible()
+                ws.movie.cycle()
+                assert not ws.movie.caption.isVisible()
+                w.controller.stagePhrase.emit(dict(language='ja', entries=[], timings=((3.5,4.,0,1),)))
+                w.controller.final.emit('次',3.5,5.)
+                assert ws.movie.caption.isVisible()
+                page.media.player.positionChanged.emit(6000)
+                assert not ws.movie.caption.isVisible()
+            QTest.keyClick(ws.movie,Qt.Key_Escape)
+            QTest.qWait(50)
+            assert ws.movie is None and not page.english.isChecked()
+            w.captions.clear()
+            assert ws.movie is None and p["video"].isAncestorOf(page.media.video)
+            ws.apply("Video")
             ws.reconcile()
             QTest.qWait(100)
             assert ws.hover_controls.poll.isActive() and p['transport'].isHidden()
             assert ws.hover_controls.isAncestorOf(page.media.volume)
             bar = ws.hover_controls
+            for _ in range(2):
+                bar.show()
+                QTest.mouseClick(bar.fullscreen, Qt.LeftButton)
+                QTest.qWait(50)
+                assert ws.movie and ws.movie.bar.poll.isActive() and not bar.poll.isActive()
+                w.recap.show("Quick recap", "Test")
+                assert w.recap.popup.parentWidget() is ws.movie and w.recap.popup.isVisible()
+                with patch.object(w.playback_keys, "invoke") as toggle:
+                    QTest.mouseClick(page.media.video, Qt.LeftButton)
+                    QTest.mouseDClick(page.media.video, Qt.LeftButton)
+                    QTest.qWait(app.doubleClickInterval()+80)
+                    assert ws.movie is None
+                    toggle.assert_not_called()
+                assert w.recap.popup is None and bar.poll.isActive()
+                assert bar.isAncestorOf(page.media.volume)
             bar.show()
             assert bar.isVisible()
             ws.popup.show()

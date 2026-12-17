@@ -8,6 +8,7 @@ from threading import Lock
 from time import monotonic
 
 from . import component
+from .context import unanswered
 
 
 class Engine:
@@ -76,7 +77,8 @@ class Engine:
         try:
             if not self.loaded:
                 self._start(cancel)
-            prompt = pack.summary_instruction + '\n\n' + text
+            instruction = pack.question_instruction if unanswered(text) else ""
+            prompt = (instruction or pack.summary_instruction) + '\n\n' + text
             tokens = self._request('/tokenize', {'content': prompt})['tokens']
             if len(tokens) > 1800:
                 raise ValueError('This caption selection is too long.')

@@ -122,6 +122,8 @@ class Config(QConfig):
     synchronized = ConfigItem("Audio", "Synchronized", False, BoolValidator())
     outputName = ConfigItem("Audio", "OutputName", "")
     shortcuts = ConfigItem("General", "Shortcuts", {}, DictValidator())
+    movieFont = ConfigItem("Movie", "Font", "")
+    movieSize = RangeConfigItem("Movie", "SizePercent", 100, RangeValidator(50, 200))
     mediaVolume = RangeConfigItem("Audio", "MediaVolume", 65, RangeValidator(0, 100))
     replaySeconds = OptionsConfigItem("Audio", "ReplaySeconds", 120, OptionsValidator([30, 60, 120]))
     delayMs = RangeConfigItem("Audio", "DelayMs", 2000, RangeValidator(0, 5000))

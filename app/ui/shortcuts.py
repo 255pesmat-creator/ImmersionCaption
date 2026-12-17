@@ -21,6 +21,8 @@ ACTIONS = {
     "open": ("Open local file", "Ctrl+O"),
     "session": ("Start / stop session", "Ctrl+Return"),
     "freeze": ("Freeze / unfreeze text", "Ctrl+Shift+F"),
+    "larger": ("Movie captions larger", "+"),
+    "smaller": ("Movie captions smaller", "-"),
     "recap": ("Quick recap", "S"),
 }
 PORTABLE = QKeySequence.PortableText
@@ -129,12 +131,17 @@ class PlaybackKeys(QObject):
                     and cfg.get(cfg.summaryEnabled)):
                 return event.isAutoRepeat() or self.invoke("recap")
             return False
-        if top not in (self.window, page.workspace.hover_controls) and top not in page.workspace.panels.values():
+        if top not in (self.window, page.workspace.hover_controls, page.workspace.movie,
+                       getattr(page.workspace.movie, "bar", None), getattr(page.workspace.movie, "caption", None)) and top not in page.workspace.panels.values():
             return False
-        action = self.actions.get(QKeySequence(event.keyCombination()).toString(PORTABLE))
+        chord = QKeySequence(event.keyCombination()).toString(PORTABLE)
+        action = self.actions.get(chord)
+        if page.workspace.movie and not action and event.key() in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus):
+            if not event.modifiers() & ~(Qt.KeypadModifier | Qt.ShiftModifier):
+                action = self.actions.get("-" if event.key() == Qt.Key_Minus else "+")
         if not action or (action == "recap" and not cfg.get(cfg.summaryEnabled)):
             return False
-        if event.isAutoRepeat() and action not in ("louder", "quieter"):
+        if event.isAutoRepeat() and action not in ("louder", "quieter", "larger", "smaller"):
             return True
         return self.invoke(action)
 
@@ -143,6 +150,12 @@ class PlaybackKeys(QObject):
         media = page.media if page.file_selected else None
         strip = page.playback
         line = strip.timeline
+        if action in ("larger", "smaller"):
+            movie = page.workspace.movie
+            if not movie:
+                return False
+            movie.resize_captions(10 if action == "larger" else -10)
+            return True
         if action == "recap":
             if not cfg.get(cfg.summaryEnabled):
                 return False

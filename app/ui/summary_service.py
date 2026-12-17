@@ -1,4 +1,5 @@
 """GUI owner for one cancellable summary job and a short-lived CPU worker."""
+from dataclasses import replace
 from threading import Event
 from time import monotonic
 
@@ -6,7 +7,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..config import cfg, native
 from ..summary import component
-from ..summary.context import snapshot, unanswered, should_defer, still_heard, result_kind
+from ..summary.context import snapshot, brief, should_defer, still_heard, result_kind
 from .async_utils import run_async
 
 
@@ -24,6 +25,8 @@ class SummaryService(QObject):
         self.job = None
         self.pending = None
         self.last = None
+        self.cached = None
+        self.deadline = 0.
         self.slow_until = 0.
         self.first = window.captions.final_count + 1
         self.buffered = False
@@ -87,6 +90,7 @@ class SummaryService(QObject):
             self.changed.emit()
 
     def invalidate(self):
+        self.cached = None
         if self.last is not None:
             self.last = None
             self.invalidated.emit()
@@ -116,10 +120,14 @@ class SummaryService(QObject):
         clock = self.clock()
         if clock is None and (self.buffered or self.window.immersion.file_selected):
             return None
-        return snapshot(self.window.captions, clock, self.first)
+        return snapshot(self.window.captions, clock, self.first,
+                        timings=self.window.immersion.timings, history=True)
 
     def busy(self):
-        return should_defer(cfg.get(cfg.summaryPriority), self.clock(), monotonic() < self.slow_until)
+        media = self.window.immersion.media
+        paused = not media.wanted if media and media.source else None
+        return should_defer(cfg.get(cfg.summaryPriority), self.clock(),
+                            monotonic() < self.slow_until, paused=paused)
 
     def current(self, request):
         return still_heard(request, self.window.captions, self.clock())
@@ -141,7 +149,7 @@ class SummaryService(QObject):
                 self.watch.stop()
                 self.failed.emit("Playback changed. Request a recap at the new position.")
                 self.changed.emit()
-            elif unanswered(request.text) or not self.busy():
+            elif not self.busy() or monotonic() >= self.deadline:
                 self.pending = None
                 self.start(request, request.text)
 
@@ -173,34 +181,45 @@ class SummaryService(QObject):
             return True
         request = self.capture()
         if not request or not request.captions:
-            self.failed.emit("Waiting for completed speech.")
+            if self.cached and self.current(self.cached[0]):
+                self.show_previous()
+                return True
+            self.failed.emit("No speech has been heard yet.")
             return False
+        if self.cached and self.cached[0] == request and not self.job and not self.busy():
+            self.pending = None
+            self.last = request
+            self.ready.emit("summary", self.cached[1], request.captions)
+            self.watch.start()
+            return True
         self.last = None
         self.watch.start()
         if self.job and not self.job[0].is_set() and self.job[1] == request:
             self.pending = None
-            self.progress.emit("Summarizing completed captions…")
+            self.progress.emit("Summarizing heard speech…")
             return True
-        if self.job or (not unanswered(request.text) and self.busy()):
+        if self.job or self.busy():
+            if not self.pending:
+                wait = 5. if cfg.get(cfg.summaryPriority) == "Conservative" else 2.
+                self.deadline = monotonic() + wait
             self.pending = request
             self.progress.emit("Queued · Latest request will run next." if self.job else
-                               "Queued · Waiting for playback to catch up…")
+                               "Queued · Giving transcription a moment…")
             self.changed.emit()
             return True
         self.pending = None
         self.start(request, request.text)
         return True
 
-    def start(self, request, text):
+    def show_previous(self):
+        self.last, text = self.cached
+        self.ready.emit("previous", text, self.last.captions)
+        self.watch.start()
+
+    def start(self, request, text, retry=False, original=None):
         sample = request is None
-        if not sample and unanswered(text):
-            self.last = request
-            self.watch.start()
-            self.ready.emit('excerpt', text, request.captions)
-            self.changed.emit()
-            return
         if not sample:
-            self.progress.emit("Summarizing completed captions…")
+            self.progress.emit("Summarizing heard speech…")
         if self.engine is None:
             from ..summary.engine import Engine
             self.engine = Engine()
@@ -218,23 +237,38 @@ class SummaryService(QObject):
                 if sample and result is not None and not cancel.is_set():
                     self.ready.emit('sample', result[0], ())
                 if self.busy():
-                    self.progress.emit("Queued · Waiting for playback to catch up…")
+                    self.progress.emit("Queued · Giving transcription a moment…")
                 self.check()
                 self.changed.emit()
                 return
             if not cancel.is_set() and cfg.get(cfg.summaryEnabled):
                 if self.loaded:
                     self.idle.start()
-                if result is None:
-                    self.failed.emit("Local generation failed. Check the installation and available memory.")
-                elif sample:
-                    self.ready.emit('sample', result[0], ())
-                elif self.current(request):
-                    kind = result_kind(text, *result)
-                    self.last = request
-                    self.ready.emit(kind, result[0] if kind == 'summary' else text, request.captions)
-                else:
+                if sample:
+                    if result:
+                        self.ready.emit("sample", result[0], ())
+                    else:
+                        self.failed.emit("Local generation failed. Check the installation and available memory.")
+                elif not self.current(request):
                     self.failed.emit("Playback changed. Request a recap at the new position.")
+                elif result and result_kind(text, *result) == "summary":
+                    self.last = request
+                    self.cached = (request, result[0])
+                    self.ready.emit("previous" if retry and request != original else "summary",
+                                    result[0], request.captions)
+                elif not retry and result is not None:
+                    # Retry once on earlier speech, or paraphrase the single available line.
+                    earlier = request
+                    if len(request.captions) > 1:
+                        earlier = replace(request, captions=request.captions[:-1], partial_key=None)
+                    self.start(earlier, earlier.text, retry=True, original=request)
+                    return
+                elif self.cached and self.current(self.cached[0]):
+                    self.show_previous()
+                else:
+                    self.last = request
+                    topic = brief(request, self.window.immersion.translations)
+                    self.ready.emit("brief", topic, request.captions)
             if not self.last:
                 self.watch.stop()
             self.changed.emit()
@@ -243,7 +277,10 @@ class SummaryService(QObject):
 
         def generate():
             try:
-                return engine.generate(text, native, cancel)
+                pack = native
+                if retry and native.retry_instruction:
+                    pack = replace(native, summary_instruction=native.retry_instruction)
+                return engine.generate(text, pack, cancel)
             except Exception:
                 # Stopping the worker can interrupt startup or an active HTTP read.
                 if not cancel.is_set():

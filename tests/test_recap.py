@@ -44,8 +44,10 @@ try:
         assert panel.enabled.isChecked() and live.isChecked() and service.listening
         assert 'summary' in ws.enabled and not service.loaded
         w.controller.final.emit('How was the interview?',0.,1.)
-        w.recap.panel.recap_refresh.click()
-        assert 'Source excerpt' in w.recap.html()
+        service.engine=Mock(loaded=True)
+        with patch('app.ui.summary_service.run_async',side_effect=lambda f,done,*_:done(('Someone asks how the interview went.', 'stop'))):
+            w.recap.panel.recap_refresh.click()
+            assert 'Someone asks' in w.recap.html() and 'How was' not in w.recap.html()
         w.controller.final.emit('I got the job.',1.,2.)
         ws.toggle('summary',False)
         service.engine=Mock(loaded=True)
@@ -53,6 +55,9 @@ try:
             assert w.playback_keys.invoke('recap')
             assert w.recap.popup.isVisible() and 'got the job' in w.recap.popup.text()
             assert 'summary' not in ws.enabled
+        with patch('app.ui.summary_service.run_async') as task:
+            w.recap.request(True)
+            assert not task.called and "got the job" in w.recap.popup.text()
         w.recap.sources()
         assert 'interview' in w.recap.html()
         assert panel.priority.currentText() == 'Balanced'
@@ -93,7 +98,23 @@ try:
             assert service.job and 'Outdated result' not in w.recap.html()
             task.call_args.args[1](('Updated result.', 'stop'))
             assert w.recap.text=='Updated result.'
+            w.controller.final.emit('Extra context.',17.,18.)
+            w.recap.request(True)
+            task.call_args.args[1](("Someone arrived at 999.", "stop"))
+            assert service.job and "Extra context" not in service.job[1].text
+            task.call_args.args[1](("Earlier speech was discussed.", "stop"))
+            assert w.recap.label=="Earlier recap" and w.recap.text=="Earlier speech was discussed."
+            w.recap.request(True)
+            task.call_args.args[1](None)
+            assert w.recap.label=="Earlier recap" and w.recap.text=="Earlier speech was discussed."
             panel.priority.setCurrentText('Conservative')
+            w.recap.request(True)
+            assert service.pending
+            service.deadline=0
+            service.check()
+            assert not service.pending and service.job
+            task.call_args.args[1](("Fresh recap.", "stop"))
+            w.controller.final.emit("Another phrase.",18.,19.)
             w.recap.request(True)
             assert service.pending
             w.captions.clear()

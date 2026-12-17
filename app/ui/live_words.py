@@ -6,7 +6,7 @@ from qfluentwidgets import isDarkTheme
 
 from ..config import cfg
 from ..immersion.contracts import SourceLine
-from ..immersion.languages import MODULES, resolve
+from ..immersion.languages import lookup_word, MODULES, resolve
 from .annotations import AnnotationCache
 from .async_utils import run_async
 from .caption_view import _marked
@@ -152,7 +152,7 @@ class LiveWords(QWidget):
             b.readings.apply(rows)
             b.center_text()
             bar.setValue(bar.maximum() if follow else previous)
-            if waiting and b.viewport().underMouse() and not self.popup.isVisible():
+            if waiting and b.pointer_here() and not self.popup.isVisible():
                 b.emphasize_at(b.viewport().mapFromGlobal(QCursor.pos()))
         self.annotations.submit()
         if timed and cfg.get(cfg.spokenHighlight):
@@ -196,4 +196,4 @@ class LiveWords(QWidget):
             elif hover is None:
                 QToolTip.showText(point, "No dictionary entry available.", self.text)
 
-        run_async(lambda: module.lookup(text, offset, pick), done, self, lambda _: done(None))
+        run_async(lambda: lookup_word(module, text, offset, pick), done, self, lambda _: done(None))

@@ -110,7 +110,7 @@ class Recap(QObject):
             return
         self.waiting = False
         self.records = records
-        self.label = "AI recap" if kind == 'summary' else "Source excerpt"
+        self.label = {"previous": "Earlier recap", "brief": "Brief recap"}.get(kind, "AI recap")
         self.text = text
         self.panel.recap_source.setEnabled(bool(records))
         if self.temporary:
@@ -141,16 +141,28 @@ class Recap(QObject):
                                                for _, a, _, line in self.records)
         return result
 
+    def release_movie(self, movie):
+        if self.popup and self.popup.parentWidget() is movie:
+            self.dismiss()
+            self.popup.deleteLater()
+            self.popup = None
+
     def show(self, title, text):
+        movie = self.workspace.movie
+        owner = movie or self.window
+        if self.popup and self.popup.parentWidget() is not owner:
+            self.dismiss()
+            self.popup.deleteLater()
+            self.popup = None
         if not self.popup:
             flags = Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
-            self.popup = QLabel(self.window, flags)
+            self.popup = QLabel(owner, flags if not movie else flags & ~Qt.WindowStaysOnTopHint)
             self.popup.setAttribute(Qt.WA_ShowWithoutActivating)
             self.popup.setAttribute(Qt.WA_TransparentForMouseEvents)
             self.popup.setWordWrap(True)
             self.popup.setTextFormat(Qt.RichText)
             self.popup.setStyleSheet("background:#192e40;color:white;padding:16px;font-size:16px;border-radius:10px")
-        anchor = QApplication.activeWindow() or self.window
+        anchor = movie or QApplication.activeWindow() or self.window
         area = anchor.frameGeometry()
         screen = anchor.screen().availableGeometry()
         self.popup.setFixedWidth(min(460, max(240, area.width()-40)))
@@ -158,7 +170,7 @@ class Recap(QObject):
         self.popup.setText(f'<b style="color:#85e5dd">{escape(title)}</b><br>{escape(text)}')
         self.popup.adjustSize()
         x = area.center().x() - self.popup.width()//2
-        y = area.bottom() - self.popup.height() - 80
+        y = area.top() + 40 if movie else area.bottom() - self.popup.height() - 80
         self.popup.move(max(screen.left(), min(x, screen.right()-self.popup.width())),
                         max(screen.top(), min(y, screen.bottom()-self.popup.height())))
         self.popup.show()

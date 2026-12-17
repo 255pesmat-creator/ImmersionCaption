@@ -66,6 +66,65 @@ try:
     library.kind.setCurrentIndex(1)
     assert library.listing.count() == 1 and library.play.isEnabled()
     assert saved.clip(library.current["id"]) == b"cd"*16000
+    from PySide6.QtGui import QCursor
+    from PySide6.QtCore import Qt
+    popup = library.examples.popup
+    def hover(browser, point):
+        QCursor.setPos(browser.viewport().mapToGlobal(point))
+        QTest.mouseMove(browser.viewport(),point)
+        for _ in range(100):
+            QTest.qWait(20)
+            if popup.isVisible(): break
+        assert popup.isVisible(), (browser,point,app.widgetAt(QCursor.pos()),library.detail.lines)
+        assert popup.checks.key == "駅" and not popup.save_word.isVisible()
+    QTest.qWait(250)
+    if sys.argv[1]=="first":
+        listing=library.listing
+        point=listing.visualItemRect(listing.item(0)).center()
+        point.setX(5)
+        hover(listing,point)
+        popup.checks.prefer.click()
+        assert cfg.get(cfg.exclusions)["ja"]["駅"] == 4
+        popup.dismiss()
+        detail=library.detail
+        def at(cursor):
+            point=detail.cursorRect(cursor).center()
+            point.setX(point.x()+2)
+            return point
+        c=detail.textCursor()
+        c.setPosition(0)
+        hover(detail,at(c))
+        assert popup.checks.prefer.isChecked()
+        popup.checks.translation.click()
+        popup.dismiss()
+        c.setPosition(detail.document().begin().next().position())
+        hover(detail,at(c))
+        assert popup.checks.translation.isChecked()
+        popup.checks.reading.click()
+        library.tabs.setCurrentItem("preferences")
+        assert not popup.isVisible()
+        library.tabs.setCurrentItem("examples")
+        cfg.set(cfg.hoverPreview,False)
+        cfg.set(cfg.hoverPreview,True)
+        assert detail.lines
+        c.setPosition(detail.document().find("Another station").selectionStart())
+        assert detail.target_at(at(c)) is None
+        pending=[]
+        with patch("app.ui.saved_dictionary.run_async",side_effect=lambda fn,done,*_:pending.append((fn,done))):
+            library.examples.lookup((detail.lines[0],0,None))
+        library.kind.setCurrentIndex(2)
+        fn,done=pending[0]
+        done(fn())
+        assert not popup.isVisible()
+        assert not library.current["word"]
+        c=detail.textCursor()
+        c.setPosition(0)
+        hover(detail,at(c))
+        assert popup.checks.translation.isChecked() and popup.checks.reading.isChecked()
+        library.kind.setCurrentIndex(1)
+        assert not popup.isVisible()
+    else:
+        assert cfg.get(cfg.exclusions)["ja"]["駅"]==3
     from app.ui.word_audio import WordAudio
     assert library.word_play.isEnabled()
     if sys.argv[1]=="first":

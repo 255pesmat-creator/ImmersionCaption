@@ -57,3 +57,13 @@ def resolve(language, text):
 def analyze(text, language):
     module = resolve(language, text)
     return module.analyze(text) if module else []
+
+
+def lookup_word(module, text, offset, pick=None, *, translation=None):
+    """Pass only the translation already attached to this specific example."""
+    lookup = getattr(module, "lookup_context", None)
+    if lookup is None:
+        return module.lookup(text, offset, pick)
+    if translation is None:
+        translation = getattr(getattr(text, "example", None), "translation", "")
+    return lookup(text, offset, pick, translation or "")

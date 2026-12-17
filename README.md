@@ -2,7 +2,7 @@
 
 Practice Japanese with English help while watching a video, listening to a podcast or following live audio. Save words with the sentence you heard, then review them locally or send them to Anki.
 
-**[Windows playtest · 0.13.3 Alpha](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.13.3-alpha)** · [Stable release](https://github.com/255pesmat-creator/ImmersionCaption/releases/latest) · [First session](START-HERE.txt) · [Give feedback](https://github.com/255pesmat-creator/ImmersionCaption/issues/new?template=playtest.md)
+**[Windows playtest · 0.14.10 Alpha](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.14.10-alpha)** · [Stable release](https://github.com/255pesmat-creator/ImmersionCaption/releases/latest) · [First session](START-HERE.txt) · [Give feedback](https://github.com/255pesmat-creator/ImmersionCaption/issues/new?template=playtest.md)
 
 ![Japanese captions with inline English hints and readings](docs/immersion.png)
 
@@ -22,7 +22,7 @@ Practice Japanese with English help while watching a video, listening to a podca
 - Live audio and local files work without a virtual audio driver. Synchronized system capture requires [VB-CABLE](https://vb-audio.com/Cable/) and a 48 kHz stereo output. If you enable automatic routing, Stop should restore the previous output. Check Windows audio settings if playback goes silent.
 - [Discussion summaries](app/summary/README.md) use a separate CPU runtime and Qwen3 model (about 1.1 GB). They are disabled by default. Optional native recordings and the Mei voice are in Settings → Languages.
 - Captions, definitions, timing and summaries can contain mistakes. Review saved material before studying it. Japanese is the featured learning pack and English is the assistance language.
-- Updating from 0.9.2? Back up both profile folders first. Install Japanese 1.5.1 from Settings → Languages if prompted. Older packs and settings can remain on disk. The stable update channel skips alpha builds.
+- Upgrading? Back up both profile folders first. Install Japanese 1.6.0 from Settings → Languages and restart. Older packs and settings can remain on disk. The stable update channel skips alpha builds.
 
 ## Privacy and storage
 

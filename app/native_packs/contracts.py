@@ -17,6 +17,8 @@ class NativePack:
     name: str
     provider: TranslationProvider
     summary_instruction: str
+    question_instruction: str = ""
+    retry_instruction: str = ""
 
     def __post_init__(self):
         if not self.code or self.provider.target != self.code:

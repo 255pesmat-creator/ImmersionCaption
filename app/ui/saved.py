@@ -8,7 +8,7 @@ from qfluentwidgets import isDarkTheme
 from PySide6.QtCore import QBuffer, QIODevice, Qt, Slot, QTimer
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices, QtAudio
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
-                               QTextBrowser, QMessageBox, QToolTip, QDialog, QFormLayout)
+                               QMessageBox, QToolTip, QDialog, QFormLayout)
 from PySide6.QtGui import QCursor
 from qfluentwidgets import PushButton, SubtitleLabel, LineEdit, ComboBox, TextEdit, PrimaryPushButton, BodyLabel
 from ..core import saved
@@ -187,9 +187,30 @@ class SavedPage(QWidget):
         self.setObjectName("savedPage")
         self.sink = None
         self.rows = []
-        body = QVBoxLayout(self)
-        body.setContentsMargins(26, 40, 26, 20)
-        body.addWidget(SubtitleLabel("Saved", self))
+        from PySide6.QtWidgets import QStackedWidget
+        from qfluentwidgets import SegmentedWidget
+        from .exclusions import VocabularyManager
+        root = QVBoxLayout(self)
+        root.setContentsMargins(26, 40, 26, 20)
+        header = QHBoxLayout()
+        header.addWidget(SubtitleLabel("Saved", self))
+        self.tabs = SegmentedWidget(self)
+        self.tabs.addItem("examples", "Examples")
+        self.tabs.addItem("preferences", "Exclusions & Inclusions")
+        self.tabs.setCurrentItem("examples")
+        header.addWidget(self.tabs)
+        header.addStretch()
+        root.addLayout(header)
+        self.pages = QStackedWidget(self)
+        root.addWidget(self.pages)
+        from .saved_dictionary import SavedExamples
+        self.examples = SavedExamples(self)
+        self.preferences = VocabularyManager(self.study, self.pages)
+        self.pages.addWidget(self.examples)
+        self.pages.addWidget(self.preferences)
+        self.tabs.currentItemChanged.connect(self.switch_tab)
+        body = QVBoxLayout(self.examples)
+        body.setContentsMargins(0, 0, 0, 0)
         bar = QHBoxLayout()
         body.addLayout(bar)
         self.search = LineEdit(self)
@@ -205,7 +226,8 @@ class SavedPage(QWidget):
         self.listing.setAlternatingRowColors(True)
         self.listing.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body.addWidget(self.listing, 2)
-        self.detail = QTextBrowser(self)
+        self.detail = self.examples.detail
+        self.examples.watch(self.listing)
         body.addWidget(self.detail, 3)
         from .anki_export import ExportBar
         self.anki = ExportBar(self, body)
@@ -231,6 +253,15 @@ class SavedPage(QWidget):
         self.listing.itemSelectionChanged.connect(self.anki.enable)
         self.search.textChanged.connect(self.filter)
         self.kind.currentIndexChanged.connect(self.filter)
+
+    def switch_tab(self, key):
+        if key == "preferences":
+            self.delay.stop()
+            self.stop()
+            self.pages.setCurrentWidget(self.preferences)
+        else:
+            self.pages.setCurrentWidget(self.examples)
+            self.delay.start()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -264,6 +295,7 @@ class SavedPage(QWidget):
             self.display(-1)
 
     def display(self, index):
+        self.examples.reset()
         self.stop()
         self.current = self.filtered[index] if index >= 0 else None
         r = self.current
@@ -278,27 +310,27 @@ class SavedPage(QWidget):
             self.detail.setPlainText("No matches." if self.rows else
                 "Save a word from its dictionary or right-click a completed caption to save a sentence.")
             return
-        self.detail.setHtml(example_html(r))
-        if not r["manual_translation"] and not r["translation"] and r["size"] and not native.same_language(r["language"]):
+        self.examples.show_entry(r)
+        if self.examples.isVisible() and not r["manual_translation"] and not r["translation"] and r["size"] and not native.same_language(r["language"]):
             self.delay.start()
 
     def model_changed(self, state, *_):
-        if state == "ready" and self.isVisible():
+        if state == "ready" and self.examples.isVisible():
             self.delay.start()
 
     def translate_missing(self):
         row = self.current
-        if (not self.isVisible() or self.translating or not row or row["translation"] or row["manual_translation"]
+        if (not self.examples.isVisible() or self.translating or not row or row["translation"] or row["manual_translation"]
                 or not row["size"] or native.same_language(row["language"])):
             return
         worker = self.controller.worker
         if self.controller.model_state != "ready" or not worker.backend or not native.supports(worker.model):
-            self.detail.setHtml(example_html(row) + "<p>Load Whisper Base or Large V3 for sentence translation.</p>")
+            self.examples.show_entry(row, "<p>Load Whisper Base or Large V3 for sentence translation.</p>")
             return
         backend = copy(worker.backend)
         language = row["language"] if row["language"] != "auto" else None
         self.translating = True
-        self.detail.setHtml(example_html(row) + "<p>Translating saved audio…</p>")
+        self.examples.show_entry(row, "<p>Translating saved audio…</p>")
 
         def translate():
             import numpy as np
@@ -319,7 +351,7 @@ class SavedPage(QWidget):
                         item["translation"] = result
             if self.current and self.current["id"] == row["id"]:
                 note = "" if result else "<p>Translation unavailable. Reselect to retry.</p>"
-                self.detail.setHtml(example_html(self.current) + note)
+                self.examples.show_entry(self.current, note)
             elif self.isVisible():
                 self.delay.start()
 

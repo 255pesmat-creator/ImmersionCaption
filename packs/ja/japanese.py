@@ -100,7 +100,22 @@ class Japanese:
         import re
         return bool(re.search(r"[ぁ-ヿ]" if automatic else r"[ぁ-ヿ一-鿿]", text))
 
+    def lookup_key(self, key):
+        """A stored dictionary form may be a whole expression, not its first word."""
+        entry = self.lookup(key, 0)
+        if entry and entry.key == key:
+            return entry
+        from app.immersion.contracts import Pick
+        parts = segment(key)
+        pos = parts[-1].pos if parts else ""
+        token = Token(0, len(key), key, key, "", pos, "慣用句", False)
+        return self.lookup(key, 0, Pick(token, "", 0))
+
     def lookup(self, text, offset, pick=None):
+        return self.lookup_context(text, offset, pick, "")
+
+    def lookup_context(self, text, offset, pick, translation):
+        from .context import contextual_gloss, rank_senses
         from .jmdict import KANA, Lexicon
         with Lexicon() as lex:
             token = pick.token if pick else lex.word_at(text, offset)
@@ -118,19 +133,24 @@ class Japanese:
             latin = latin or romanize(hiragana)
             if latin:
                 kana += (("Rōmaji", latin),)
-        if pick:
+        hint = contextual_gloss(text, token, senses, translation) if token.candidate or pick else ""
+        if hint:
+            senses = rank_senses(senses, hint)
+        elif pick and pick.value:
             senses = list(dict.fromkeys([pick.value, *senses]))
         return Definition(token.surface, kana, tuple(senses), token.lemma, token.pos, language=self.code,
-                          key=self.word_key(token), start=token.start, end=token.end)
+                          key=self.word_key(token), start=token.start, end=token.end, context_gloss=hint)
 
     def analyze(self, text):
         from .mix import analyze
         return [Entry(token, senses) for token, senses in analyze(text)]
 
-    def render(self, text, entries, density, offset, english, history, key):
+    supports_priority = True
+
+    def render(self, text, entries, density, offset, english, history, key, *, preferred=()):
         from .mix import mix, spacing
         return mix(text, entries, density, offset, english, previous=history.get(key),
-                   weights=spacing(history, key))
+                   weights=spacing(history, key, preferred), preferred=preferred)
 
     def carry(self, text, previous):
         from .mix import carry

@@ -1,12 +1,12 @@
-ImmersionCaption 0.13.3 Alpha | Windows 10/11 x64 playtest
+ImmersionCaption 0.14.10 Alpha | Windows 10/11 x64 playtest
 
 First session
 1. Install Setup for your account OR extract the entire Portable ZIP into
    a writable folder. Run ImmersionCaption.exe. Keep _internal beside it.
    The builds are unsigned. Check the download against SHA256.txt.
 2. Pick Japanese and Live. Mei pronunciation is optional. The Japanese
-   dictionary downloads separately. If you upgraded from 0.9.2, install
-   Japanese 1.5.1 in Settings > Languages and restart the app.
+   dictionary downloads separately. If you upgraded, install
+   Japanese 1.6.0 in Settings > Languages and restart the app.
 3. Try Whisper Base first. CPU is supported. For a suitable NVIDIA GPU,
    Setup can fetch acceleration libraries. Allow several GB of space for
    larger models. Downloads require internet access.
@@ -45,4 +45,4 @@ Troubleshooting and privacy
   post raw logs, personal recordings or databases in public issues.
 - Feedback and known limitations
   https://github.com/255pesmat-creator/ImmersionCaption/issues
-  Include 0.13.3 Alpha, Windows version, model, CPU/GPU and reproduction steps.
+  Include 0.14.10 Alpha, Windows version, model, CPU/GPU and reproduction steps.

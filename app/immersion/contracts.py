@@ -38,6 +38,7 @@ class Definition:
     key: str = ""
     start: int = 0
     end: int = 0
+    context_gloss: str = ""
 
 
 class SourceLine(str):

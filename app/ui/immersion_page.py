@@ -482,7 +482,7 @@ class ImmersionPage(QWidget):
         else:
             saved.pop(code, None)
         cfg.set(cfg.exclusions, saved)
-        if key is None or (before ^ mask) & 1:
+        if key is None or (before ^ mask) & (1 | 4):
             self.reselect(code)
         self.workspace.draw()
 
@@ -505,7 +505,14 @@ class ImmersionPage(QWidget):
             return text
         history = {n: line for n, line in self.selections.items()
                    if self.modules.get(n, module.code) == module.code}
-        line = module.render(text, self._eligible(module, entries), self.slider.value(), offset, english, history, key)
+        eligible = self._eligible(module, entries)
+        options = {}
+        if getattr(module, "supports_priority", False):
+            flags = cfg.get(cfg.exclusions).get(module.code, {})
+            if flags:
+                options["preferred"] = {word for token, _ in eligible
+                                        if flags.get(word := module.word_key(token), 0) & 4}
+        line = module.render(text, eligible, self.slider.value(), offset, english, history, key, **options)
         self.selections[key] = line
         return line
 
@@ -683,7 +690,7 @@ class ImmersionPage(QWidget):
             if key in self.modules:
                 text = SourceLine(text, self.modules[key])
                 texts[i] = text
-            english = self.translations.get(key, "") if show_en else ""
+            english = self.translations.get(key, "")
             if self.mixed.isChecked():
                 if self.active and self.slider.value() and key == source.final_count:
                     self._lookup(key, text)
@@ -704,7 +711,7 @@ class ImmersionPage(QWidget):
                 elif mixed == text:
                     mixed = text
                 mixed_lines.append(mixed)
-            if english:
+            if show_en and english:
                 english_lines.append(english)
         partial = self._preview_line(source.final_count + 1, provisional) if self.mixed.isChecked() else ""
         for model in (self.overlay, self.display):

@@ -5,12 +5,54 @@ import numpy as np
 from PySide6.QtCore import QTimer, QSize, Qt, QUrl, Signal
 from PySide6.QtMultimedia import QAudioBufferOutput, QAudioFormat, QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
-from PySide6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QSizePolicy, QSlider, QToolButton
+from PySide6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QSizePolicy, QSlider, QToolButton, QStyle, QStyleOptionSlider
 from qfluentwidgets import FluentIcon, CaptionLabel, ProgressBar, TransparentToolButton
 
 from ..audio.media import MediaSource
 from ..config import cfg
 from .playback import timestamp
+
+
+class SeekSlider(QSlider):
+    """Click the groove to scrub from that point. Commit once on release."""
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            opt = QStyleOptionSlider()
+            self.initStyleOption(opt)
+            handle = self.style().subControlRect(QStyle.CC_Slider, opt, QStyle.SC_SliderHandle, self)
+            if not handle.contains(event.position().toPoint()):
+                self.scrub(event)
+                return
+        super().mousePressEvent(event)
+
+    def scrub(self, event):
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        rect = lambda part: self.style().subControlRect(QStyle.CC_Slider, opt, part, self)
+        groove = rect(QStyle.SC_SliderGroove)
+        width = rect(QStyle.SC_SliderHandle).width()
+        pos = round(event.position().x() - groove.left() - width / 2)
+        self.scrubbing = True
+        self.setSliderDown(True)
+        self.setSliderPosition(QStyle.sliderValueFromPosition(
+            self.minimum(), self.maximum(), pos, max(1, groove.width()-width), opt.upsideDown))
+        event.accept()
+
+    scrubbing = False
+
+    def mouseMoveEvent(self, event):
+        if self.scrubbing:
+            self.scrub(event)
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.scrubbing and event.button() == Qt.LeftButton:
+            self.scrub(event)
+            self.scrubbing = False
+            self.setSliderDown(False)
+        else:
+            super().mouseReleaseEvent(event)
 
 
 class Transport(QWidget):
@@ -89,7 +131,7 @@ class LocalPlayer(QWidget):
         self.play = TransparentToolButton(FluentIcon.PLAY_SOLID, self)
         self.play.setIconSize(QSize(14, 14))
         self.play.setFixedSize(26, 26)
-        self.slider = QSlider(Qt.Horizontal, self)
+        self.slider = SeekSlider(Qt.Horizontal, self)
         self.slider.setAccessibleName("Media position")
         self.slider.setMinimumWidth(32)
         self.clock = CaptionLabel(self)

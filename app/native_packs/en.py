@@ -14,4 +14,9 @@ class WhisperEnglish:
 
 
 PACK = NativePack("en", "English", WhisperEnglish(),
-                  "Summarize this conversation in one factual English sentence.")
+                  "Summarize the dialogue in one short factual English sentence. "
+                  "Paraphrase only what was said. Do not add details.",
+                  question_instruction="Report the last question in one short English sentence beginning "
+                                       "with 'Someone asks'. Do not answer it or invent details.",
+                  retry_instruction="State the main topic of the dialogue in one brief English sentence. "
+                                    "Do not quote, guess or add details.")

@@ -21,10 +21,43 @@ class MixTests(TestCase):
         lines = [mix(self.text, self.words, 10, n) for n in range(0, 100, 2)]
         self.assertEqual(sum(len(getattr(line, "spans", ())) for line in lines), 10)
 
+    def test_preference_respects_spacing_and_density(self):
+        from app.immersion.languages import MODULES
+        ja = MODULES["ja"]
+        def replay(preferred, density):
+            history = {}
+            for n in range(1, 13):
+                history[n] = ja.render(self.text, self.words, density, (n-1)*2, "", history, n,
+                                       preferred=preferred)
+            return list(history.values())
+        normal = replay(set(), 50)
+        chosen = replay({"映画"}, 50)
+        self.assertEqual(chosen[0], "友達とmovie。")
+        self.assertNotIn("movie", chosen[1])
+        self.assertGreater(sum("movie" in s for s in chosen), sum("movie" in s for s in normal))
+        self.assertTrue(all(len(s.picks) <= 1 for s in chosen))
+        self.assertEqual(replay({"映画"}, 0), [self.text]*12)
+        self.assertEqual(replay({"映画"}, 100), ["friendとmovie。"]*12)
+
     def test_context(self):
         self.assertEqual(gloss(["to hang", "to make (a call)"], "I made a call."), "call")
         self.assertEqual(gloss(["to hang", "to wear"], "It is raining."), "")
         self.assertEqual(gloss(["movie; film"], "A good film."), "film")
+
+    def test_mondai_context(self):
+        from app.immersion.packs.ja.mix import carry
+        def hint(text, english=""):
+            start = text.index("問題")
+            token = Token(start, start+2, "問題", "問題", "モンダイ", "名詞", "普通名詞", False)
+            return mix(text, [(token, ["question (e.g. on a test); problem", "issue"])], 100, english=english)
+        for suffix in ("ない", "はない", "がなかった", "ありません", "なく", " ないです", "を解決する"):
+            line = hint("いいえ、問題"+suffix, "No question.")
+            self.assertEqual(line, "いいえ、problem"+suffix)
+            self.assertEqual(line.spans, ((4,11),))
+        self.assertEqual(hint("問題に答えて"), "questionに答えて")
+        self.assertEqual(hint("試験の問題"), "試験のquestion")
+        self.assertEqual(hint("この問題", "This issue"), "このissue")
+        self.assertEqual(carry("問題ない", hint("問題", "A question")), "problemない")
 
     def test_polite_greeting(self):
         word = Token(4, 7, "ござい", "ござる", "", "動詞", "非自立可能", False)

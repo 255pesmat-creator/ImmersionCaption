@@ -16,7 +16,7 @@ from ..config import cfg, native
 from .pronunciation import ListenButton
 from .saved import SaveWord, bind_lines, store
 from ..immersion.contracts import SourceLine
-from ..immersion.languages import MODULES, resolve
+from ..immersion.languages import lookup_word, MODULES, resolve
 from .async_utils import run_async
 from .exclusions import ExclusionChecks, WordPopup
 from .annotations import AnnotationCache, ReadingObject, BASE, OBJECT, paint_emphasis
@@ -26,7 +26,7 @@ TITLES = dict(original="Original captions", mixed="Immersion", english=native.na
               summary="Discussion summary", dictionary="Dictionary", history="Transcript history")
 MEDIA = dict(video="Video", transport="File playback", timeline="Playback timeline")
 PANEL_NAMES = {**TITLES, **MEDIA}
-PRESETS = ("Standard", "Discussion", "Parallel", "Study", "Floating", "Minimal", "Video")
+PRESETS = ("Standard", "Discussion", "Parallel", "Study", "Floating", "Minimal", "Video", "Movie mode")
 SIZES = dict(original=22, mixed=28, english=21, summary=15, dictionary=17, history=16)
 LEFT, RIGHT = Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea
 ALIGN = ("left", "center", "right")
@@ -62,11 +62,17 @@ def definition_html(entry, size, dim, preview=False):
                        if settings.get(f"{entry.language}.{label}", defaults.get(label, True)))
     detail = " · ".join(escape(x) for x in (entry.lemma if entry.lemma != entry.word else "", entry.pos) if x)
     senses = entry.meanings
-    if len(senses) > 1 and senses[0] in senses[1].split("; "):
+    hint = getattr(entry, "context_gloss", "")
+    if hint:
+        senses = tuple(s for s in senses if s != hint)
+    elif len(senses) > 1 and senses[0] in senses[1].split("; "):
         senses = senses[1:]
     if preview:
-        senses = tuple(value if len(value) <= 84 else value[:81]+"…" for value in senses[:2])
-    gloss = "<br>".join(escape(x) for x in senses) or "No definition in this pack."
+        senses = tuple(value if len(value) <= 84 else value[:81]+"…" for value in senses[:1 if hint else 2])
+    rows = [escape(x) for x in senses]
+    if hint:
+        rows.insert(0, f'<b>{escape(hint)}</b> <span style="color:{dim}">· in context</span>')
+    gloss = "<br>".join(rows) or "No definition in this pack."
     return (f'<b style="font-size:{size+5}px">{escape(entry.word)}</b>　'
             f'<span style="color:{dim}">{detail}</span>{readings}<p>{gloss}</p>')
 
@@ -113,7 +119,10 @@ class LookupBrowser(QTextBrowser):
         if event.type() == QEvent.MouseMove and self.lines and not event.buttons():
             self.emphasize_at(event.position().toPoint())
         elif event.type() in (QEvent.Leave, QEvent.MouseButtonPress, QEvent.Hide) and hasattr(self, "hover_timer"):
-            self.clear_emphasis()
+            # Native tool windows can send Leave while the pointer is still
+            # on this word. Do not cancel the pending preview in that case.
+            if event.type() != QEvent.Leave or not self.hover_word or not self.pointer_here():
+                self.clear_emphasis()
         return super().viewportEvent(event)
 
     def clear_emphasis(self):
@@ -185,13 +194,16 @@ class LookupBrowser(QTextBrowser):
                 def ready(words):
                     self.segmenting = False
                     self.boundaries = provider.code, text, words
-                    if self.lines and self.viewport().underMouse() and self.isVisible() and not QApplication.mouseButtons():
+                    if self.lines and self.pointer_here() and self.isVisible() and not QApplication.mouseButtons():
                         self.emphasize_at(self.viewport().mapFromGlobal(QCursor.pos()))
 
                 run_async(lambda: provider.hover_words(str(text)), ready, self, lambda _: ready(()))
         row = self.cursorForPosition(point).blockNumber()
         word = (row, span, bool(pick))
         if word == self.hover_word:
+            if (cfg.get(cfg.hoverPreview) and not self.hover_timer.isActive()
+                    and not panel.owner.popup.isVisible()):
+                self.hover_timer.start(300)
             return
         self.clear_emphasis()
         self.hover_word = word
@@ -199,8 +211,17 @@ class LookupBrowser(QTextBrowser):
         if cfg.get(cfg.hoverPreview):
             self.hover_timer.start(300)
 
+    def pointer_here(self):
+        # Enter/Leave state can be stale after native video and tool windows overlap.
+        view = self.viewport()
+        pos = QCursor.pos()
+        if not view.isVisible() or not view.rect().contains(view.mapFromGlobal(pos)):
+            return False
+        hit = QApplication.widgetAt(pos)
+        return hit is view or (hit is None and view.underMouse())
+
     def preview(self):
-        if not cfg.get(cfg.hoverPreview) or not self.isVisible() or not self.viewport().underMouse() or self.textCursor().hasSelection():
+        if not cfg.get(cfg.hoverPreview) or not self.isVisible() or not self.pointer_here() or self.textCursor().hasSelection():
             return
         target = self.target_at(self.viewport().mapFromGlobal(QCursor.pos()))
         if target:
@@ -515,17 +536,23 @@ class Panel(QDockWidget):
         generation = page.generation
         if hover is None:
             ws.popup.dismiss()
-            ws.request += 1
+            ws.dock_request += 1
+        popup = ws.movie.popup if ws.movie and self is ws.movie.caption else ws.panel_popup
+        dock_ticket = ws.dock_request
         ticket = ws.request
 
         def finish(entry):
             if ticket != ws.request or generation != page.generation or not ws.active:
                 return
             if hover is not None:
-                if cfg.get(cfg.hoverPreview) and entry and self.text.target_at(self.text.viewport().mapFromGlobal(QCursor.pos())) == target:
-                    if self.text.isVisible() and self.text.viewport().underMouse():
-                        ws.popup.present(self.text, entry, definition_html(entry, 14, ws.dim, True), source=text)
-            elif entry:
+                if not cfg.get(cfg.hoverPreview) or not entry or not self.text.hover_word or not self.text.pointer_here():
+                    return
+                current = self.text.target_at(self.text.viewport().mapFromGlobal(QCursor.pos()))
+                if current and current[0] == text and current[2] == pick and (
+                        current[1] == offset or entry.start <= current[1] < entry.end):
+                    self.text.hover_timer.stop()
+                    popup.present(self.text, entry, definition_html(entry, 14, ws.dim, True), source=current[0])
+            elif entry and dock_ticket == ws.dock_request:
                 ws.definition = entry
                 ws.panels["dictionary"].save_word.bind(entry, text)
                 ws.toggle("dictionary", True)
@@ -534,15 +561,15 @@ class Panel(QDockWidget):
                 panel.raise_()
 
         def failed(_):
-            if hover is None and ticket == ws.request and generation == page.generation:
+            if hover is None and dock_ticket == ws.dock_request and ticket == ws.request and generation == page.generation:
                 QToolTip.showText(QCursor.pos(), "Dictionary unavailable. Check your language pack.", self.text)
 
-        run_async(lambda: module.lookup(text, offset, pick), finish, self, failed)
+        run_async(lambda: lookup_word(module, text, offset, pick), finish, self, failed)
 
     def set_html(self, markup, rows):
         if self.last_html == (markup, rows):
             return
-        resume = self.text.hover_word is not None and self.text.viewport().underMouse()
+        resume = self.text.hover_word is not None and self.text.pointer_here()
         self.text.clear_emphasis()
         if self.owner.popup.browser is self.text:
             if not self.owner.popup.frameGeometry().contains(QCursor.pos()):
@@ -564,14 +591,19 @@ class Panel(QDockWidget):
 
 class VideoControls(QWidget):
     """A non-activating owned window can cover Qt's native video surface on Windows."""
-    def __init__(self, panel):
-        super().__init__(panel, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
+    def __init__(self, panel, movie=None):
+        super().__init__(movie or panel, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.dictionary = panel.owner.popup
+        self.movie = movie
+        self.dictionary = movie.popup if movie else panel.owner.panel_popup
         self.dictionary.installEventFilter(self)
         self.setObjectName("videoControls")
         self.setWindowTitle("Video controls")
-        self.row = QVBoxLayout(self)
+        self.row = QHBoxLayout(self)
+        if movie is None:
+            self.fullscreen = make_tool(self, "\u26f6", "Fullscreen (Movie mode)", panel.owner.open_movie)
+            self.fullscreen.setFocusPolicy(Qt.NoFocus)
+            self.row.addWidget(self.fullscreen)
         self.row.setContentsMargins(5, 3, 5, 3)
         self.poll = QTimer(self)
         self.poll.setInterval(60)
@@ -598,14 +630,17 @@ class VideoControls(QWidget):
                 media.transport.show()
             return
         if self.row.indexOf(media.transport) < 0:
-            self.row.addWidget(media.transport)
+            self.row.insertWidget(0, media.transport, 1)
             media.transport.show()
         if not self.poll.isActive():
             self.poll.start()
         self.track()
 
     def track(self):
-        if self.dictionary.isVisible():
+        if self.dictionary.isVisible() or (self.movie and self.movie.editing()):
+            if self.movie:
+                self.movie.hide_pointer(False)
+                self.hide()
             return
         video = self.media.video
         window = video.window()
@@ -615,16 +650,20 @@ class VideoControls(QWidget):
                 or QApplication.activePopupWidget() or QApplication.activeModalWidget()
                 or not (dragging or video.rect().contains(video.mapFromGlobal(pos)))):
             self.last = None
+            if self.movie:
+                self.movie.hide_pointer(False)
             self.hide()
             return
         now = monotonic()
         if pos != self.last or dragging or (self.isVisible() and self.geometry().contains(pos)):
             self.last = pos
             self.until = now + 2.2
+        if self.movie:
+            self.movie.hide_pointer(now >= self.until)
         if now >= self.until:
             self.hide()
             return
-        width = min(900, video.width()-16)
+        width = min(1080 if self.movie else 900, video.width()-16)
         height = 63 if not self.media.preparing.isHidden() else 37
         corner = video.mapToGlobal(video.rect().bottomLeft())
         bounds = QRect(corner.x()+(video.width()-width)//2, corner.y()-height-9, width, height)
@@ -645,7 +684,8 @@ class Workspace(QWidget):
         self.word_clock.timeout.connect(self.follow_speech)
         cfg.spokenHighlight.valueChanged.connect(self.follow_speech)
         self.annotations = AnnotationCache(self)
-        self.popup = WordPopup(self)
+        self.movie = None
+        self.panel_popup = WordPopup(self)
         cfg.hoverPreview.valueChanged.connect(self.hover_changed)
         self.editing = False
         self.active = False
@@ -653,6 +693,7 @@ class Workspace(QWidget):
         self.profile = None
         self.definition = None
         self.request = 0
+        self.dock_request = 0
         self.enabled = {"mixed"}
         self.styles = {}
         self.current = "Standard"
@@ -681,6 +722,7 @@ class Workspace(QWidget):
         self.stacked_media = False
         self.docks.installEventFilter(self)
         self.hover_controls = VideoControls(self.panels["video"])
+        self.movie_pending = False
         self.panels["timeline"].body.addWidget(page.playback)
         for key, panel in self.panels.items():
             self.place(panel, key not in FEEDS)
@@ -879,7 +921,7 @@ class Workspace(QWidget):
             self.enabled.add(key)
         else:
             if key == "dictionary":
-                self.request += 1
+                self.dock_request += 1
             self.enabled.discard(key)
         self.reconcile()
 
@@ -893,6 +935,13 @@ class Workspace(QWidget):
                 self.enabled.discard(key)
         with QSignalBlocker(self.summary):
             self.summary.setChecked("summary" in self.enabled)
+        movie = self.movie
+        if movie and (not self.page.file_selected or not self.active or not self.page.media.player.hasVideo()):
+            movie.leave(False)
+            movie = None
+        if self.movie_pending and self.active and self.page.file_selected and self.page.media.player.hasVideo():
+            self.open_movie()
+            return
         for key, panel in self.panels.items():
             enabled = key in self.enabled
             if key == "timeline":
@@ -913,7 +962,7 @@ class Workspace(QWidget):
                     panel.update_header()
 
             # A floating dock is its own window. Hide it outside the immersion page.
-            show = enabled and (self.active or not panel.isFloating())
+            show = enabled and (self.active or not panel.isFloating()) and not (movie and key in ("video", "transport"))
             if show and panel.isFloating() and panel.isHidden():
                 self.keep_on_screen(panel)
             panel.setVisible(show)
@@ -924,7 +973,8 @@ class Workspace(QWidget):
             overlay = (self.video_layout and self.active and self.page.file_selected
                        and self.page.media.player.hasVideo() and "video" in self.media_keys
                        and "transport" not in self.media_keys)
-            self.hover_controls.configure(self.page.media, self.panels["transport"], overlay)
+            bar = movie.bar if movie else self.hover_controls
+            bar.configure(self.page.media, self.panels["transport"], bool(movie or overlay))
         self.draw()
 
     def eventFilter(self, obj, event):
@@ -1055,6 +1105,17 @@ class Workspace(QWidget):
             self.picker.addItems(self.names)
             self.picker.setCurrentIndex(self.names.index(self.current) if self.current in self.names else 0)
 
+    def open_movie(self):
+        from .movie import Movie
+        self.movie_pending = False
+        if self.movie:
+            self.movie.raise_()
+            self.movie.activateWindow()
+            return
+        self.movie = Movie(self)
+        self.movie.enter()
+        self.reconcile()
+
     def choose(self, index):
         if index >= 0 and not self.loading:
             name = self.names[index]
@@ -1067,6 +1128,17 @@ class Workspace(QWidget):
         self.apply(name if isinstance(name, str) else "Standard", record, keep_feeds=True)
 
     def apply(self, name, record=None, keep_feeds=False):
+        self.movie_pending = False
+        if name == "Movie mode":
+            self.refresh_picker()
+            if self.page.file_selected and self.page.media.player.hasVideo():
+                self.open_movie()
+            else:
+                self.movie_pending = True
+                self.page.layout_button.setText("Movie mode · Open a video")
+            return
+        if self.movie:
+            self.movie.leave(False)
         self.loading = True
         self.popup.dismiss()
         self.divider = None
@@ -1178,14 +1250,27 @@ class Workspace(QWidget):
             ratio = .5 if self.current == "Parallel" else .62
             self.docks.resizeDocks([self.panels["mixed"], right], [int(ratio*w), int((1-ratio)*w)], Qt.Horizontal)
 
+    @property
+    def popup(self):
+        # Keep each native tool window permanently owned by its own view.
+        return self.movie.popup if self.movie else self.panel_popup
+
+    def reset_previews(self):
+        self.panel_popup.dismiss()
+        if self.movie:
+            self.movie.popup.dismiss()
+            self.movie.caption.text.clear_emphasis()
+        for panel in self.panels.values():
+            if isinstance(panel.text, LookupBrowser):
+                panel.text.clear_emphasis()
+
     def hover_changed(self, enabled):
         if not enabled:
-            self.popup.dismiss()
-            for panel in self.panels.values():
-                if panel.text is not None:
-                    panel.text.hover_timer.stop()
+            self.reset_previews()
 
     def shutdown(self):
+        if self.movie:
+            self.movie.leave(False)
         self.popup.dismiss()
         self.persist()
         self.active = False
@@ -1267,6 +1352,8 @@ class Workspace(QWidget):
                 body = "".join(f'<p style="white-space:pre-wrap">{escape(t)}</p>' for t in history) or "Completed captions appear here."
             panel.lookups = links
             panel.set_html(f'<div align="{ALIGN[align]}" style="color:{self.ink};font-size:{size}px">{body}</div>', rows)
+        if self.movie:
+            self.movie.draw()
         self.annotations.submit()
         self.follow_speech()
 
@@ -1293,4 +1380,6 @@ class Workspace(QWidget):
                     if target:
                         break
             browser.mark_spoken(target)
+            if self.movie and self.movie.key == key:
+                self.movie.caption.text.mark_spoken((0, *target[1:]) if target and target[0] == len(browser.lines)-1 else None)
 

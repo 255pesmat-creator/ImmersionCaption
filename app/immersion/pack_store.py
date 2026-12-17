@@ -50,7 +50,7 @@ def source_for(item, source=""):
     if getattr(sys, "frozen", False):
         folders.append(root.parent)
     else:
-        folders.extend([root / "dist/v0.13.3", root / "dist/v0.9.1", root / "dist/v0.9.0"])
+        folders.extend([root / "dist/v0.14.10", root / "dist/v0.9.1", root / "dist/v0.9.0"])
     for folder in folders:
         if (folder / item.filename).is_file():
             return folder / item.filename
@@ -205,9 +205,9 @@ Selected and indexed by spelling and reading. Clips are trimmed and normalized d
 
 
 CATALOG = (
-    Release("ja", "Japanese", "1.5.1", "501c76b08435c63d63b32ea8de71d9892ab950b5f076252968a158dc212da3d4",
-            filename="ImmersionCaption-0.13.3-Japanese-1.5.1.zip", size=66469938,
-            origin="https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.13.3-alpha/ImmersionCaption-0.13.3-Japanese-1.5.1.zip"),
+    Release("ja", "Japanese", "1.6.0", "ff892e90cc83dbebef30d122afb4aa3da07ff2418c7399cf223fde7e3f947c48",
+            filename="ImmersionCaption-0.14.10-Japanese-1.6.0.zip", size=66150422,
+            origin="https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.14.10-alpha/ImmersionCaption-0.14.10-Japanese-1.6.0.zip"),
     Release("ja", "Japanese voice · Mei", "1.0", "2c9dbabb928be69f1b230435cf8eb972786db30e041773a45d932035595e3dfe",
             "voice", "ImmersionCaption-0.9.0-Mei-1.0.zip", 27373812),
     Release("ja", "Japanese native recordings · Kanji alive", "1.0",

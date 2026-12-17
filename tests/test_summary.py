@@ -58,6 +58,26 @@ class SummaryContextTests(unittest.TestCase):
         self.model.clear()
         self.assertFalse(snapshot(self.model, None).captions)
 
+    def test_paused_first_sentence_uses_only_heard_words(self):
+        from app.summary.context import still_heard
+        model = CaptionModel()
+        model.add_final("We won the match", 0, 4)
+        self.line.paused = True
+        req = snapshot(model,self.line,timings={1: ((0,.4,0,2),(.5,1,3,6),(1.2,2,7,10))})
+        self.assertEqual(req.text, "We won")
+        from app.summary.context import brief
+        self.assertNotIn("spoiler", brief(req,{1:"spoiler"}))
+        self.assertTrue(still_heard(req, model, self.line))
+        self.line.caption_position=.7
+        self.assertFalse(still_heard(req,model,self.line))
+
+    def test_previous_context_survives_silence(self):
+        self.line.caption_position=190.
+        self.model.add_final("Spoiler", 190, 194)
+        self.assertEqual(snapshot(self.model, self.line).text, "First\nSecond")
+        self.line.offset=180.
+        self.assertFalse(snapshot(self.model,self.line).captions)
+
     def test_pressure(self):
         self.assertTrue(under_pressure(NS(starved=True, waiting=False)))
         self.assertTrue(under_pressure(NS(complete=False, ready=2., caption_position=1.6, buffering=False)))
@@ -148,18 +168,10 @@ class ServiceTests(unittest.TestCase):
             self.assertFalse(SummaryService.request(service, sample=True))
         self.assertIsNone(service.engine)
 
-    def test_unanswered_question_never_loads_model(self):
-        from app.ui.summary_service import SummaryService
-        from unittest.mock import Mock
-        service = Mock(job=None, engine=None, pending=None)
-        service.start.side_effect = lambda req, text: SummaryService.start(service, req, text)
-        service.busy.return_value = False
-        service.capture.return_value = NS(text="面接はどうでしたか？", captions=((1,0,2,'面接はどうでしたか？'),))
-        with patch('app.ui.summary_service.cfg') as cfg, patch.object(c, 'installed', return_value=True):
-            cfg.get.return_value = True
-            self.assertTrue(SummaryService.request(service))
-        self.assertIsNone(service.engine)
-        self.assertEqual(service.ready.emit.call_args.args[0], 'excerpt')
+    def test_question_needs_a_report_not_an_answer(self):
+        self.assertEqual(result_kind("面接はどうでしたか？", "Someone asks how the interview went.", "stop"), "summary")
+        self.assertEqual(result_kind("面接はどうでしたか？", "They got the job.", "stop"), "excerpt")
+        self.assertEqual(result_kind("A short remark.", "A short remark.", "stop"), "excerpt")
 
 
 class PriorityTests(unittest.TestCase):
@@ -171,6 +183,10 @@ class PriorityTests(unittest.TestCase):
         file.buffering = True
         self.assertTrue(should_defer('Balanced', file, False))
         self.assertFalse(should_defer('Responsive', file, True))
+        file.paused = True
+        for mode in ("Balanced", "Conservative", "Responsive"):
+            self.assertFalse(should_defer(mode, file, True))
+        file.paused = False
         file.complete = True
         self.assertFalse(should_defer('Balanced', file, False))
 

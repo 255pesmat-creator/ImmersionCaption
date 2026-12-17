@@ -92,8 +92,8 @@ class SummarySettings(QWidget):
     def describe(self, mode):
         self.description.setText({
             "Responsive": "Start immediately, even during buffering. This may slow playback on busy systems.",
-            "Balanced": "Wait only if playback is buffering or stalled. Recaps in progress finish normally.",
-            "Conservative": "Wait for transcription and playback to catch up before starting a recap."
+            "Balanced": "Wait up to two seconds during buffering. Start immediately when paused.",
+            "Conservative": "Allow up to five seconds for transcription to catch up. Start immediately when paused."
         }[mode])
 
     def unload_model(self):
