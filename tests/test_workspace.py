@@ -41,7 +41,33 @@ try:
         settings = w.settings_page
         large = 'whisper-large-v3'
         combo = settings.default_model_card.combo
-        combo.setCurrentIndex(combo.findData(large))
+        from app.config import NO_MODEL
+        card = settings.default_model_card
+        hw = settings.hardware_card
+        with patch.object(w, "_gpu_to_offer", return_value="Test GPU"), patch.object(hw.gpu,"start_download") as start_gpu:
+            hw.refresh()
+            assert not hw.button.isHidden()
+            hw.button.click()
+            start_gpu.assert_called_once()
+        with patch.object(w,"_gpu_to_offer",return_value=None), patch.object(hw.gpu,"usable",True):
+            hw.refresh()
+            assert hw.button.isHidden()
+        starting = cfg.get(cfg.defaultModel)
+        assert combo.findData("whisper-large-v3-turbo") >= 0
+        with patch("app.ui.model_settings.is_downloaded", return_value=False), patch.object(w.models_page,"start_download") as transfer:
+            combo.setCurrentIndex(combo.findData(large))
+            assert card.candidate==large and cfg.get(cfg.defaultModel)==starting
+            card.action.click()
+            assert transfer.call_args.args[0].id==large
+            w.models_page.downloadFinished.emit(large,False)
+            assert cfg.get(cfg.defaultModel)==starting and not card.pending
+            combo.setCurrentIndex(combo.findData(large))
+            card.action.click()
+        with patch("app.ui.model_settings.is_downloaded", return_value=True):
+            w.models_page.downloadFinished.emit(large,True)
+        assert cfg.get(cfg.defaultModel)==large
+        assert cfg.get(cfg.liveDefault)=="whisper-base"
+        assert not cfg.get(cfg.automaticModel)
         assert w.live.selected_model_id() == 'whisper-base'
         with patch('app.ui.main_window.is_downloaded', return_value=True), patch.object(w.controller,'load_model') as load:
             w.start_captioning()
@@ -175,7 +201,14 @@ try:
                 assert ws.movie.caption.isVisible()
                 page.media.player.positionChanged.emit(6000)
                 assert not ws.movie.caption.isVisible()
+            # The offscreen platform can leave focus on the dismissed font editor.
+            QApplication.setActiveWindow(ws.movie)
+            ws.movie.setFocus()
             QTest.keyClick(ws.movie,Qt.Key_Escape)
+            for _ in range(50):
+                if ws.movie is None:
+                    break
+                QTest.qWait(10)
             QTest.qWait(50)
             assert ws.movie is None and not page.english.isChecked()
             w.captions.clear()
@@ -353,9 +386,9 @@ try:
             assert page.routing.isVisible() and page.auto_route.isVisible()
             assert page.audio_status.text().startswith('Synced')
         d.tabs['Transcription'][0].click()
-        assert w.live.model_combo.isVisible() and not w.live.lang_combo.isVisible()
+        assert d.live_model_card.isVisible() and d.default_model_card.isVisible() and not w.live.lang_combo.isVisible()
         d.tabs['Languages'][0].click()
-        assert w.live.lang_combo.isVisible() and not w.live.model_combo.isVisible()
+        assert w.live.lang_combo.isVisible() and not d.default_model_card.isVisible()
         assert 'Translation' not in d.tabs
         d.accept()
         assert w.live.lang_combo.parentWidget() is w.live.controls

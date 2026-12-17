@@ -51,8 +51,58 @@ w.updates.click()
 w.language.setCurrentIndex(w.language.count()-1)
 assert not w.selected()
 w.next.click()
+assert w.pages.currentIndex()==1
+assert all(w.boxes[k].isChecked() for k in ("whisper-base","whisper-large-v3"))
+assert not w.boxes["summary"].isChecked()
+w.back.click()
+assert w.pages.currentIndex()==0
+w.next.click()
+for box in w.boxes.values():
+    box.setChecked(False)
+w.next.click()
 assert cfg.get(cfg.language)=="auto" and cfg.get(cfg.synchronized)
 assert cfg.get(cfg.outputName)=="Headphones" and not cfg.get(cfg.autoRoute)
 assert cfg.get(cfg.welcomeDone) and cfg.get(cfg.updateChecks)
-assert not cfg.get(cfg.setupDone)
+assert cfg.get(cfg.setupDone)
+"""
+
+SCENARIO += """
+from app import components as c
+from PySide6.QtTest import QTest
+from types import SimpleNamespace
+import sys
+assert "app.immersion.languages" not in sys.modules
+done=set()
+calls=[]
+def download(info, progress, stop):
+    calls.append(info.id)
+    progress(SimpleNamespace(done=1,total=2))
+    if info.id==c.LARGE and calls.count(c.LARGE)==1:
+        raise OSError("offline")
+    done.add(info.id)
+def summary(progress, cancelled):
+    done.add("summary")
+def wait():
+    for _ in range(300):
+        QTest.qWait(10)
+        if not w.stop:
+            return
+    raise AssertionError("setup did not complete")
+cfg.set(cfg.setupDone,False)
+cfg.set(cfg.welcomeDone,False)
+with patch.object(c,"nvidia_gpu",return_value=None), patch.object(c,"download_model",download), patch.object(c,"is_downloaded",lambda info:info.id in done), patch.object(c.summary,"installed",lambda:"summary" in done), patch.object(c.summary,"install",summary):
+    w=Welcome()
+    w.language.setCurrentIndex(w.language.count()-1)
+    w.next.click()
+    w.boxes["summary"].click()
+    w.next.click()
+    wait()
+    assert "offline" in w.status.text(), w.status.text()
+    assert not cfg.get(cfg.setupDone)
+    w.next.click()
+    wait()
+    assert calls==[c.BASE,c.LARGE,c.LARGE]
+    assert cfg.get(cfg.setupDone) and cfg.get(cfg.welcomeDone)
+    assert cfg.get(cfg.defaultModel)==c.LARGE and cfg.get(cfg.liveDefault)==c.BASE
+    assert cfg.get(cfg.summaryEnabled)
 """

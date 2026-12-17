@@ -8,9 +8,10 @@ import threading
 from PySide6.QtCore import QObject, QThread, Signal
 
 from ..asr import cuda_libs
+from ..components import transfer_gpu, transfer_model
 from ..i18n import tr
 from ..models.catalog import ModelInfo
-from ..models.downloader import DownloadCancelled, DownloadError, Progress, TransferSpeed, download_model
+from ..models.downloader import DownloadCancelled, DownloadError, Progress, TransferSpeed
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ class CudaDownloadThread(QThread):
 
         speed = TransferSpeed()
         try:
-            cuda_libs.download(lambda done, total, name: self.progress.emit(Progress(done, total, speed.add(done), name)),
+            transfer_gpu(lambda done, total, name: self.progress.emit(Progress(done, total, speed.add(done), name)),
                                self.cancel_event, legacy=wants_legacy_engine())
         except cuda_libs.DownloadCancelled:
             self.done.emit("cancelled", "")
@@ -83,7 +84,7 @@ class _DownloadThread(QThread):
 
     def run(self) -> None:
         try:
-            download_model(self.info, lambda p: self.progress.emit(self.info.id, p), self.cancel_event)
+            transfer_model(self.info, lambda p: self.progress.emit(self.info.id, p), self.cancel_event)
         except DownloadCancelled:
             self.done.emit(self.info.id, "cancelled", "")
         except DownloadError as exc:

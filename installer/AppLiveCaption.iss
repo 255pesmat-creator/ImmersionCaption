@@ -20,7 +20,7 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=ImmersionCaption contributors
 AppPublisherURL={#RepoUrl}
-AppUpdatesURL={#RepoUrl}/releases/latest
+AppUpdatesURL={#RepoUrl}/releases
 DefaultGroupName={#AppName}
 DisableWelcomePage=no
 DisableDirPage=auto
@@ -69,5 +69,5 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Messages]
-WelcomeLabel2=Install ImmersionCaption for this Windows account.%n%nOn first launch you can choose a language, optional voice, speech model and GPU support. These downloads are separate. Live captions work without a virtual audio cable.%n%nUpdates reuse your existing settings, language packs, models and history.
+WelcomeLabel2=Install ImmersionCaption for this Windows account.%n%nOn first launch you can choose a language, pronunciation, speech models, GPU support and optional summaries. These downloads are separate. Live captions work without a virtual audio cable.%n%nUpdates reuse your existing settings, language packs, models and history.
 ConfirmUninstall=Remove ImmersionCaption from this computer? Your models, language packs, settings and history will be kept.

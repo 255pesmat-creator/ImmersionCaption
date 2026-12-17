@@ -4,6 +4,7 @@ from threading import Event
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QInputDialog
 from qfluentwidgets import PrimaryPushButton, ProgressBar
+from ..components import current_pack
 from ..config import cfg
 from ..immersion.pack_store import source_for, check_url, Cancelled
 from pathlib import Path
@@ -135,14 +136,7 @@ class DownloadRow(QWidget):
         if self.stop:
             return
         item = self.item
-        folder = item.available_folder()
-        present = folder.is_dir()
-        current = present
-        if present and not item.component:
-            try:
-                current = json.loads((folder / "pack.json").read_text("utf8"))["version"] == item.version
-            except (OSError, ValueError, KeyError, TypeError):
-                current = False
+        current = current_pack(item)
         try:
             self.source = source_for(item, cfg.get(cfg.packSource))
         except (ValueError, OSError):

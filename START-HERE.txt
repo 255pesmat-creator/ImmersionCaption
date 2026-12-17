@@ -1,15 +1,18 @@
-ImmersionCaption 0.14.10 Alpha | Windows 10/11 x64 playtest
+ImmersionCaption 0.15.3 Alpha | Windows 10/11 x64 playtest
 
 First session
 1. Install Setup for your account OR extract the entire Portable ZIP into
    a writable folder. Run ImmersionCaption.exe. Keep _internal beside it.
    The builds are unsigned. Check the download against SHA256.txt.
-2. Pick Japanese and Live. Mei pronunciation is optional. The Japanese
-   dictionary downloads separately. If you upgraded, install
-   Japanese 1.6.0 in Settings > Languages and restart the app.
-3. Try Whisper Base first. CPU is supported. For a suitable NVIDIA GPU,
-   Setup can fetch acceleration libraries. Allow several GB of space for
-   larger models. Downloads require internet access.
+2. Choose your language and listening preferences. Japanese includes a
+   dictionary. Mei and native pronunciation recordings are optional.
+3. Review downloads before installing. Base is selected for live speech
+   and Large V3 for immersion. For a smaller download, select Base alone.
+   Supported NVIDIA GPUs get an acceleration option. Discussion summary
+   is optional. Retry a failed download or skip and use Settings later.
+   Returning users keep their preferences and skip this wizard.
+   Use Settings > Speech & Translation to change either model or install
+   GPU support. Automatic selects a supported NVIDIA GPU when available.
 4. Open Immersion, choose a short Japanese audio or video file and start.
    Allow time for captions to buffer. Hover for a definition or click a
    word, then save it. Right-click a completed caption to save a sentence.
@@ -18,7 +21,14 @@ First session
 
 Optional tools
 - Live captions and local files need no virtual cable. Synchronized system
-  audio requires a separate VB-CABLE install. Choose physical headphones
+  audio uses standard VB-CABLE. Open VB-CABLE setup during first launch
+  or Settings > Audio > Check or install. Download the driver, then open
+  the official installer, approve the Windows prompt and choose Install
+  Driver. Restart Windows, check your default output, then select your
+  physical playback device in Settings > Audio.
+  VB-CABLE is donationware by VB-Audio. Contributions are welcome.
+  https://www.vb-cable.com/ | https://vb-audio.com/Services/licensing.htm
+  Choose physical headphones
   or speakers for playback. If routing fails, select your usual Windows
   output again and check the 48 kHz stereo settings.
 - Settings > Languages offers pronunciation and native recordings. Settings
@@ -33,8 +43,8 @@ Optional tools
 
 Troubleshooting and privacy
 - Missing downloads? Use Settings > Languages to install the matching
-  Japanese ZIP from this release. For offline first launch place the
-  unchanged ZIP beside the EXE and untick Mei unless its ZIP is also there.
+  Japanese 1.6.0 ZIP. For offline setup, put verified pack ZIPs beside
+  the EXE and uncheck any downloads you do not already have.
 - Slow captions? Choose Base, close GPU-heavy apps and disable summaries.
   Transcripts, translations and summaries can contain mistakes.
 - Setup uses %APPDATA%\ImmersionCaption and %LOCALAPPDATA%\ImmersionCaption.
@@ -45,4 +55,4 @@ Troubleshooting and privacy
   post raw logs, personal recordings or databases in public issues.
 - Feedback and known limitations
   https://github.com/255pesmat-creator/ImmersionCaption/issues
-  Include 0.14.10 Alpha, Windows version, model, CPU/GPU and reproduction steps.
+  Include 0.15.3 Alpha, Windows version, model, CPU/GPU and reproduction steps.

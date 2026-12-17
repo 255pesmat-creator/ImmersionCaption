@@ -16,7 +16,8 @@ log = logging.getLogger(__name__)
 
 
 class FasterWhisperBackend(ASRBackend):
-    def __init__(self):
+    def __init__(self, tier=None):
+        self.tier = tier
         self.model = None
         self._languages: list[str] | None = None
 
@@ -25,7 +26,7 @@ class FasterWhisperBackend(ASRBackend):
         from faster_whisper import WhisperModel
 
         self.device = device
-        self.compute_type = cuda_compute_type() if device == "cuda" else "int8"
+        self.compute_type = cuda_compute_type(self.tier) if device == "cuda" else "int8"
         try:
             self.model = WhisperModel(model_dir, device=device, compute_type=self.compute_type,
                                       device_index=cuda_device_index() if device == "cuda" else 0,

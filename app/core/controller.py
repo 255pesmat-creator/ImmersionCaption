@@ -20,7 +20,7 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
 from ..asr.backend import ASRBackend, GpuFailure, ModelLoadError, OutOfMemory, UnsupportedLanguage
 from ..asr.factory import BackendUnavailable, create_backend
-from ..asr.hardware import gpu_info, realtime_risk, resolve_device
+from ..asr.hardware import cuda_compute_type, gpu_info, realtime_risk, resolve_device
 from ..asr.streaming import StreamingConfig, StreamingTranscriber
 from ..asr.textconv import CHINESE_TRADITIONAL
 from ..audio.capture import CaptureManager, CaptureSelection
@@ -254,7 +254,8 @@ class AsrWorker(QThread):
             self.error.emit("model_corrupt" if problem != "missing" else "model_missing", f"{info.name}: {problem}")
             return False
         device = self._pick_device(info, device_pref)
-        risk = realtime_risk(info.tier, device, gpu_info() if device == "cuda" else None)
+        risk = realtime_risk(info.tier, device, gpu_info() if device == "cuda" else None,
+                             cuda_compute_type(info.tier) if device == "cuda" else None)
         if risk:
             self.notice.emit("slow_model", {"model": info.name, "risk": risk, "device": device})
         try:

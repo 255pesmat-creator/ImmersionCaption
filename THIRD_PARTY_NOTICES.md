@@ -409,3 +409,11 @@ components include [llama.cpp](https://github.com/ggml-org/llama.cpp) and
 [Qwen3-1.7B GGUF](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF).
 The Anki desktop application, AnkiConnect and VB-CABLE are not bundled.
 See SoundFile-LICENSE.txt and libsndfile-COPYING.txt for audio decoding.
+
+## Optional VB-CABLE driver
+
+[VB-CABLE](https://www.vb-cable.com/) is donationware from VB-Audio. Contributions are welcome.
+Users can download the unmodified standard package directly from VB-Audio and launch its installer separately.
+The driver is not part of the application license. See [VB-Audio's licensing and donation information](https://vb-audio.com/Services/licensing.htm).
+Professional deployments where end users cannot identify or support VB-CABLE require appropriate licenses.
+The additional A+B and C+D products are excluded.

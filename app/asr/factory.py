@@ -14,5 +14,5 @@ def create_backend(info: ModelInfo) -> ASRBackend:
     if info.backend == BACKEND_FASTER_WHISPER:
         from .faster_whisper_backend import FasterWhisperBackend
 
-        return FasterWhisperBackend()
+        return FasterWhisperBackend(info.tier)
     raise BackendUnavailable(f"unknown backend {info.backend}")

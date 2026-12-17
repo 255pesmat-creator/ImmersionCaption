@@ -30,12 +30,13 @@ from qfluentwidgets import (
 
 from .. import APP_NAME, LICENSES_URL, REPO_URL, __version__
 from ..immersion.languages import MODULES
-from ..config import NO_MODEL, PREVIOUS_MODEL, cfg, is_win11, native
+from ..config import cfg, is_win11, native
 from ..i18n import AUTO_LANGUAGE, available_languages
-from ..models.catalog import is_default_catalog, load_catalog
+from ..models.catalog import is_default_catalog
 from ..models.storage import models_dir
 from ..paths import log_dir, to_setting
 from .icons import app_icon
+from .model_settings import DefaultModelCard, HardwareCard
 
 
 # Strings of the widget library's color cards, translated by the app too: the library's own Traditional
@@ -117,41 +118,6 @@ class LanguageCard(SettingCard):
             self.changed.emit()
 
 
-class DefaultModelCard(SettingCard):
-    """The model loaded at start-up: none, the one used last time, or one of the current model list."""
-
-    def __init__(self, parent=None, live=False):
-        self.setting = cfg.liveDefault if live else cfg.defaultModel
-        super().__init__(FluentIcon.ROBOT, "Live Captions default" if live else "Immersion default",
-                         "Fast transcription · Base recommended" if live else "Translation and study · Large V3 recommended", parent)
-        self.combo = ComboBox(self)
-        self.combo.setMinimumWidth(220)
-        self.hBoxLayout.addWidget(self.combo, 0, Qt.AlignmentFlag.AlignRight)
-        self.hBoxLayout.addSpacing(16)
-        self.combo.currentIndexChanged.connect(self._on_index)
-        self.refresh_models()
-
-    def refresh_models(self) -> None:
-        """Show the current model list (it changes when models are added or removed)."""
-        self.combo.blockSignals(True)
-        self.combo.clear()
-        self.combo.addItem(self.tr("None"), userData=NO_MODEL)
-        self.combo.addItem(self.tr("Previous selection"), userData=PREVIOUS_MODEL)
-        from ..asr.calibration import PRESETS
-        for m in load_catalog():
-            if not cfg.get(cfg.advancedModels) and m.id not in PRESETS and m.id not in (
-                    cfg.get(cfg.modelId), cfg.get(cfg.defaultModel), cfg.get(cfg.livePrevious), cfg.get(cfg.liveDefault)):
-                continue
-            self.combo.addItem(m.name, userData=m.id)
-        index = self.combo.findData(cfg.get(self.setting))
-        self.combo.setCurrentIndex(index)  # -1 (shows nothing) for a model that was removed from the list
-        self.combo.blockSignals(False)
-
-    def _on_index(self, index: int) -> None:
-        if index >= 0:
-            cfg.set(self.setting, self.combo.itemData(index))
-
-
 class SettingsPage(QDialog):
     deviceChanged = Signal(str)
     modelFolderChanged = Signal(str)
@@ -228,7 +194,7 @@ class SettingsPage(QDialog):
         root.addWidget(done, 0, Qt.AlignRight)
         container = self
         self.shared = {}
-        for name, title in (("Transcription", "Speech model"), ("Audio", "Immersion audio"),
+        for name, title in (("Transcription", "Speech & Translation"), ("Audio", "Immersion audio"),
                             ("Workspace", "Floating captions"), ("Languages", "Spoken language")):
             section = self.sections[name]
             section.addWidget(TitleLabel(title, self))
@@ -280,7 +246,7 @@ class SettingsPage(QDialog):
         if not any(item.component for item in CATALOG):
             note("Languages", "No optional components are available for this release.")
         note("Transcription", f"Translation output is {native.name}. Enable the {native.name} panel in Layout → Edit layout and modules. "
-             "For translation, choose a multilingual model such as large-v3.")
+             "Model changes apply on the next start of transcription.")
         self.reading_checks = {}
         for code, module in MODULES.items():
             fields = self.pack_tabs[code]
@@ -354,6 +320,10 @@ class SettingsPage(QDialog):
         self.summary_panel = SummarySettings(parent.summary_service, self)
         self.sections["Summary"].addWidget(self.summary_panel)
         self.shortcut_settings = ShortcutSettings(self.sections["Shortcuts"], self)
+        cable = PushSettingCard("Check or install", FluentIcon.VOLUME, "VB-CABLE · VB-Audio",
+                                "Optional driver for synchronized system audio", self)
+        cable.clicked.connect(self.setup_cable)
+        self.sections["Audio"].addWidget(cable)
         self.sections["Audio"].addWidget(study.buffer)
         study.buffer.show()
         self.sections["Audio"].addWidget(study.routing)
@@ -436,14 +406,16 @@ class SettingsPage(QDialog):
 
         # Speech recognition
         g = SettingCardGroup(self.tr("Speech recognition"), container)
-        self.live_model_card = DefaultModelCard(g, live=True)
+        self.live_model_card = DefaultModelCard(parent, True, g)
         g.addSettingCard(self.live_model_card)
-        self.default_model_card = DefaultModelCard(g)
+        self.default_model_card = DefaultModelCard(parent, False, g)
         g.addSettingCard(self.default_model_card)
+        self.hardware_card = HardwareCard(parent, g)
+        g.addSettingCard(self.hardware_card)
         self.device_card = ComboBoxSettingCard(
             cfg.device, FluentIcon.SPEED_HIGH, self.tr("Device"),
-            self.tr("NVIDIA GPU (CUDA, float16) is much faster; the CPU uses int8"),
-            texts=[self.tr("Automatic (GPU if available)"), self.tr("NVIDIA GPU"), self.tr("CPU")], parent=g)
+            self.tr("Automatic uses a compatible GPU or falls back to CPU"),
+            texts=[self.tr("Automatic"), self.tr("NVIDIA GPU"), self.tr("CPU")], parent=g)
         cfg.device.valueChanged.connect(lambda v: self.deviceChanged.emit(str(v)))
         g.addSettingCard(self.device_card)
         # (Same order as CHINESE_OUTPUTS: off, traditional, simplified.)
@@ -466,7 +438,7 @@ class SettingsPage(QDialog):
 
         # Advanced
         g = SettingCardGroup(self.tr("Advanced"), container)
-        setup = PushSettingCard(self.tr("Open"), FluentIcon.ROBOT, self.tr("First-time setup"),
+        setup = PushSettingCard(self.tr("Open"), FluentIcon.ROBOT, self.tr("Model calibration"),
                                 self.tr("Choose GPU support, a model and the model loaded at start-up again"), g)
         setup.clicked.connect(self.setupRequested)
         g.addSettingCard(setup)
@@ -573,19 +545,30 @@ class SettingsPage(QDialog):
             button.setChecked(key == name)
         self.stack.setCurrentIndex(self.tabs[name][1])
 
+    def setup_cable(self):
+        if self.parent().controller.is_running:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(self, "VB-CABLE", "Stop playback or capture before checking the audio driver.")
+            return
+        from .cable_setup import open_setup
+        open_setup(self)
+        if self.study.buffer.isChecked():
+            self.study._buffer_changed(True, persist=False)
+
     def offer_voice(self, code, component):
         self.present("Pack downloads")
         self.downloads.offer(code, component)
 
     def present(self, name="General"):
         self.study.workspace.popup.dismiss()
+        self.refresh_models()
+        self.hardware_card.refresh()
         self.select(name)
         if not self._restore:
             live = self.study.live
             bars = live.controls.layout()
             # Keep the actual selectors and their download, device and language signals.
             for widget, row, tab in ((live.lang_combo, 1, "Languages"),
-                                     (live.model_combo, 1, "Transcription"),
                                      (live.overlay_btn, 0, "Workspace"),
                                      (live.source_btn, 0, "Audio")):
                 layout = bars.itemAt(row).layout()
@@ -597,6 +580,9 @@ class SettingsPage(QDialog):
         self.activateWindow()
 
     def restore_controls(self, *_):
+        for card in (self.live_model_card, self.default_model_card):
+            if not card.pending:
+                card.candidate = None
         while self._restore:
             layout, index, widget = self._restore.pop()
             layout.insertWidget(index, widget)

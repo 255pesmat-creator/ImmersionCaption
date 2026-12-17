@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QMessageBox
 from qfluentwidgets import ComboBox, TitleLabel, BodyLabel, CaptionLabel, CheckBox, PushButton, PrimaryPushButton, ProgressBar
 from ..config import cfg, native
 from ..summary import component
+from ..components import discussion
 from .async_utils import run_async
 
 
@@ -156,7 +157,7 @@ class SummarySettings(QWidget):
 
         def download():
             try:
-                component.install(self.progress.emit, cancel.is_set)
+                discussion().install(self.progress.emit, cancel)
             except component.Cancelled:
                 return "Download cancelled."
 

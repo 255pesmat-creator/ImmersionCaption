@@ -176,11 +176,21 @@ def _supported_compute_types(device_index: int) -> frozenset[str]:
     return frozenset(ctranslate2.get_supported_compute_types("cuda", device_index))
 
 
-def cuda_compute_type() -> str:
+def model_compute_type(supported, gpu, tier):
+    """Use mixed INT8 on memory-constrained GPUs only when the backend supports it."""
+    preferred = pick_compute_type(supported)
+    if gpu and tier and preferred == "float16" and "int8_float16" in supported:
+        available = gpu.free_mb or gpu.total_mb
+        if available and available * 0.9 < _VRAM_NEED.get(tier, 4000):
+            return "int8_float16"
+    return preferred
+
+
+def cuda_compute_type(tier=None) -> str:
     """The compute type models use on the GPU (only asked once CUDA is available; a failure isn't remembered)."""
     gpu = nvidia_gpu()
     try:
-        return pick_compute_type(set(_supported_compute_types(gpu.cuda_index if gpu else 0)))
+        return model_compute_type(set(_supported_compute_types(gpu.cuda_index if gpu else 0)), gpu, tier)
     except Exception:  # noqa: BLE001
         log.info("couldn't read the GPU's compute types", exc_info=True)
         return "float32"
@@ -215,7 +225,7 @@ def resolve_device(preference: str) -> str:
 
 # Approximate VRAM needed in float16, in MB, and how much more (or less) the other compute types need.
 _VRAM_NEED = {"tiny": 400, "base": 500, "small": 1000, "medium": 2300, "turbo": 2200, "large": 4000}
-_VRAM_SCALE = {"float16": 1.0, "int8": 0.6, "float32": 2.0}
+_VRAM_SCALE = {"float16": 1.0, "int8_float16": 0.6, "int8": 0.6, "float32": 2.0}
 
 
 def realtime_risk(tier: str, device: str, gpu: GpuInfo | None, compute_type: str | None = None) -> str | None:

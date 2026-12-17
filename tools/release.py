@@ -76,14 +76,25 @@ def package(compiler):
     print(checksums())
 
 
+def verify_downloads():
+    # Keep the two places users find Windows downloads aligned with the uploaded assets.
+    base = f"https://github.com/{REPO}/releases/download/{TAG}/"
+    for name in ("README.md", "RELEASE.md"):
+        text = (ROOT / name).read_text("utf8")
+        for asset in (SETUP, ZIP, SUMS):
+            if f"]({base}{asset.name})" not in text:
+                raise SystemExit(f"Missing {asset.name} link in {name}")
+    if SUMS.read_text("utf8") != checksums():
+        raise SystemExit("Build digest mismatch")
+
+
 def publish():
     gh = os.environ.get("GH_EXE", "gh")
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
     if git("status", "--porcelain") or git("rev-parse", "HEAD") != git("rev-parse", TAG+"^{commit}"):
         raise SystemExit("Publish a clean tagged checkout.")
-    if SUMS.read_text("utf8") != checksums():
-        raise SystemExit("Build digest mismatch")
+    verify_downloads()
     env = dict(os.environ, GODEBUG="http2client=0")
     repo = ["-R", REPO]
     run(gh, "release", "create", TAG, *repo, "--draft", "--prerelease", "--verify-tag", "--title",

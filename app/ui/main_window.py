@@ -236,6 +236,7 @@ class MainWindow(FluentWindow):
         self.models_page.unloadRequested.connect(self.unload_model)
         self.models_page.downloadRequested.connect(self.download_model)
         self.models_page.modelsChanged.connect(self.live.refresh_models)
+        self.models_page.modelsChanged.connect(self.settings_page.refresh_models)
         self.models_page.downloadFinished.connect(self.on_download_finished)
         self.models_page.gpuSupportInstalled.connect(self._on_gpu_support_installed)
         self.models_page.gpu_card.downloadEnded.connect(self._on_gpu_download_ended)
@@ -308,6 +309,7 @@ class MainWindow(FluentWindow):
     def _on_model_folder(self, _folder: str) -> None:
         self.models_page.refresh()
         self.live.refresh_models()
+        self.settings_page.refresh_models()
 
     def _compact_video_changed(self, *_):
         if self.immersion.compact.isChecked() and self._expanded_geometry is not None:
@@ -396,6 +398,7 @@ class MainWindow(FluentWindow):
         return choice if get_model(choice) else None
 
     def _reset_choice(self, study):
+        self.live.refresh_models()
         self._choices.pop(study, None)
         if study == self._study_models:
             self._show_choice()
@@ -634,6 +637,7 @@ class MainWindow(FluentWindow):
 
     def _on_gpu_download_ended(self, ok: bool) -> None:
         self._checking_gpu = ok
+        self.settings_page.hardware_card.refresh()
         if ok or self._load_after_gpu is None:
             return  # (installed: _on_gpu_support_probed loads the waiting model, on the GPU)
         model_id, self._load_after_gpu = self._load_after_gpu, None
@@ -641,6 +645,7 @@ class MainWindow(FluentWindow):
 
     def _on_model_state(self, state: str, model_id: str) -> None:
         info = get_model(model_id)
+        self.settings_page.hardware_card.refresh()
         self.immersion.activate(self.immersion.active, native.supports(info))
         self.live.set_model_loading(state == MODEL_LOADING, info)
         if state == MODEL_LOADING:
@@ -672,6 +677,7 @@ class MainWindow(FluentWindow):
                 after()
 
     def _on_device_changed(self, _device: str, _compute: str) -> None:
+        self.settings_page.hardware_card.refresh()
         self._update_device_label()
 
     def _on_gpu_probe(self, result) -> None:
@@ -688,6 +694,8 @@ class MainWindow(FluentWindow):
                 self._upgrade_packs()
             if not cfg.get(cfg.setupDone) and not self._launched_with_start and not self.isMinimized():
                 QTimer.singleShot(300, self.show_first_run_setup)
+
+        self.settings_page.hardware_card.refresh()
 
     def _upgrade_packs(self):
         from ..immersion.pack_store import CATALOG
@@ -730,7 +738,7 @@ class MainWindow(FluentWindow):
                 self, duration=12000)
             return
         show_infobar("success", self.tr("GPU support installed"),
-                     self.tr("Models now run on your {gpu}.").format(gpu=name), self)
+                     self.tr("GPU support is ready for {gpu}.").format(gpu=name), self)
         c = self.controller
         if c.model_id and c.model_state == MODEL_READY and c.device == "cpu" and cfg.get(cfg.device) != "cpu":
             c.load_model(c.model_id, cfg.get(cfg.device))  # move the loaded model to the GPU
