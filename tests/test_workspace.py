@@ -133,6 +133,12 @@ try:
         page.media = LocalPlayer(page)
         ws.attach_player(page.media)
         page.media.path = Path('sample.mp4')
+        page.media.controls()
+        starts = []
+        page.media.startRequested.connect(lambda: starts.append(True))
+        assert page.media.play.isEnabled() and page.media.play.accessibleName() == "Play"
+        page.media.play.click()
+        assert len(starts) == 1
         with patch.object(page.media.player, 'hasVideo', return_value=True):
             page.supported = True
             from PySide6.QtCore import QPoint
@@ -150,6 +156,8 @@ try:
             ws.apply("Movie mode")
             QTest.qWait(100)
             assert ws.movie.isFullScreen() and page.media.video.window() == ws.movie
+            page.media.play.click()
+            assert len(starts) == 2
             w.controller.stagePhrase.emit(dict(language='ja',text='Film',entries=[]))
             w.controller.final.emit('映画',0.,1.)
             assert ws.movie.caption.text.toPlainText() and ws.movie.caption.isVisible()
@@ -166,6 +174,27 @@ try:
             movie.activateWindow()
             movie.setFocus()
             QTest.qWait(50)
+            before = movie.caption.text.toPlainText()
+            for index in (1, 0):
+                movie.select(index)
+                previous = movie.caption.text.toPlainText()
+                for target in (movie.caption.text.viewport(), page.media.video, movie.windowHandle()):
+                    from PySide6.QtGui import QKeyEvent
+                    from PySide6.QtCore import QEvent
+                    app.sendEvent(target, QKeyEvent(QEvent.KeyPress, Qt.Key_T, Qt.NoModifier))
+                    assert movie.caption.text.toPlainText() == "Film" and not movie.caption.text.lines
+                    app.sendEvent(movie, QKeyEvent(QEvent.KeyRelease, Qt.Key_T, Qt.NoModifier))
+                    assert movie.caption.text.toPlainText() == previous and movie.caption.text.lines
+            QTest.keyPress(movie, Qt.Key_T)
+            assert movie.caption.text.toPlainText() == "Film" and page.reveal
+            QTest.keyRelease(movie, Qt.Key_T)
+            assert movie.caption.text.toPlainText() == before and not page.reveal
+            cfg.set(cfg.translationKeyMode, "toggle")
+            QTest.keyClick(movie, Qt.Key_T)
+            assert movie.caption.text.toPlainText() == "Film" and page.reveal
+            QTest.keyClick(movie, Qt.Key_T)
+            assert movie.caption.text.toPlainText() == before and not page.reveal
+            cfg.set(cfg.translationKeyMode, "hold")
             QTest.keyClick(movie, Qt.Key_Plus, Qt.ShiftModifier)
             assert cfg.get(cfg.movieSize) == 110, (app.focusWidget(), app.activeWindow(), w.playback_keys.actions, page.active, app.activePopupWidget())
             QTest.keyClick(movie, Qt.Key_Minus, Qt.KeypadModifier)
@@ -182,7 +211,11 @@ try:
             movie.activateWindow()
             QTest.qWait(50)
             ws.movie.cycle()
-            assert ws.movie.caption.text.toPlainText() == '映画'
+            # Furigana can finish asynchronously. Copy resolves Qt ruby objects
+            # to the displayed base characters even when toPlainText cannot.
+            browser = movie.caption.text
+            browser.selectAll()
+            assert browser.createMimeDataFromSelection().text() == '映画'
             ws.movie.cycle()
             assert ws.movie.caption.text.toPlainText() == 'Film', ws.movie.caption.text.toPlainText()
             page.media.player.positionChanged.emit(2999)

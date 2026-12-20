@@ -2,11 +2,15 @@
 
 Practice Japanese with English help while watching a video, listening to a podcast or following live audio. Save words with the sentence you heard, then review them locally or send them to Anki.
 
-## [Download for Windows](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.15.3-alpha/ImmersionCaption-0.15.3-Setup.exe)
+**Development source · v0.17.8** · [Roadmap](ROADMAP.md) · [Architecture audit](docs/architecture-0.17.0.md) · [Playtest notes](docs/playtest-0.17.md)
 
-**Windows 10/11 x64 · v0.15.3 Alpha** · [Portable ZIP](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.15.3-alpha/ImmersionCaption-0.15.3-Portable.zip) · [Setup guide](START-HERE.txt) · [Release notes](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.15.3-alpha) · [Checksums](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.15.3-alpha/SHA256.txt)
+## [Download for Windows](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.17.8-alpha/ImmersionCaption-0.17.8-Setup.exe)
+
+**Windows 10/11 x64 · v0.17.8 Alpha** · [Portable ZIP](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.17.8-alpha/ImmersionCaption-0.17.8-Portable.zip) · [Setup guide](START-HERE.txt) · [Release notes](https://github.com/255pesmat-creator/ImmersionCaption/releases/tag/v0.17.8-alpha) · [Checksums](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.17.8-alpha/SHA256.txt)
 
 Choose **Download for Windows** for a normal installation. Choose **Portable ZIP** to try it in a separate writable folder. Both include Python and are unsigned. GitHub’s green Code button downloads the developer source.
+
+**Optional browser integration** · The Windows companion supports the unpacked extension and the reserved Web Store ID. Until Google makes the listing available, follow the [unpacked setup guide](browser_overlay/BRAVE.md). Use one edition per browser profile. [Extension privacy policy](https://255pesmat-creator.github.io/ImmersionCaption/privacy.html)
 
 ![Japanese captions with inline English hints and readings](docs/immersion.png)
 

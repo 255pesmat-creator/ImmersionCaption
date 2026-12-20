@@ -1,7 +1,7 @@
 """AppLiveCaption: offline live captions for Windows."""
 
 APP_NAME = "ImmersionCaption"
-__version__ = "0.15.3"
+__version__ = "0.17.8"
 __author__ = "ImmersionCaption contributors and Ender Yang"
 DESCRIPTION = "ImmersionCaption | Offline live captions for Windows"
 REPO_URL = "https://github.com/255pesmat-creator/ImmersionCaption"

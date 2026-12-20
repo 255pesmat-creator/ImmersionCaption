@@ -7,7 +7,7 @@ import logging
 from contextlib import closing
 
 from ..immersion.pack_store import component_folder
-from ..paths import local_data_dir
+from ..paths import local_data_dir, study_dir
 
 _busy = Lock()
 MISSING_VOICE = "Enable or install the voice in Settings → Languages."
@@ -17,7 +17,8 @@ def recording_path(code, word, reading):
     filename = f"{word} [{reading}].wav"
     if len(filename) > 120 or any(c in filename for c in '/\\:*?"<>|') or not filename.isprintable():
         return None
-    return local_data_dir() / "recordings" / code / filename
+    shared = study_dir() / "recordings" / code / filename
+    return shared if shared.is_file() else local_data_dir() / "recordings" / code / filename
 
 
 def recording(path):

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect · ImmersionCaption</title>
+<link rel="icon" href="icons/32.png">
+<link rel="stylesheet" href="setup.css">
+<script defer src="setup.js"></script>
+</head>
+<body>
+<main>
+<header><img alt="" src="icons/48.png" width="36" height="36"> ImmersionCaption</header>
+<h1>Connect your Japanese study tools</h1>
+<p>Use Japanese captions on YouTube to look up words and save examples in your Windows library. The desktop window can stay closed.</p>
+<section>
+<h2>1 &nbsp; Check your Windows app</h2>
+<p>Install the <a href="https://github.com/255pesmat-creator/ImmersionCaption/releases" target="_blank" rel="noopener noreferrer">Windows companion</a> with Web Store support. In Settings → Browser integration, register or repair the helper. Install Japanese under Pack downloads.</p>
+<p>If you already use an unpacked copy, disable it in this browser profile to avoid duplicate controls.</p>
+<button id="check">Check connection</button>
+<span id="result" role="status">Ready to check</span>
+</section>
+<section>
+<h2>2 &nbsp; Choose whether to enable captions</h2>
+<p>When you turn IC on, it requests Japanese and available English subtitles from YouTube. Your browser sends the full tracks, timings and study actions to the local Windows helper. IC stays on as you switch videos in the same tab until you stop it or reload.</p>
+<p>Saved examples stay on this computer. Optional audio capture is off initially. If enabled, it holds up to 20 seconds of video audio in memory and can save clips with examples. Use only material you have permission to save. Anki export is manual.</p>
+<p><a href="privacy.html" target="_blank">Read the privacy policy</a></p>
+<button id="allow" disabled>Allow local caption processing</button>
+<button id="off" class="secondary">Keep off</button>
+<p id="decision" role="status"></p>
+</section>
+<footer>Reload open YouTube tabs, then click <strong>IC</strong> on a video with Japanese captions. Press <kbd>Alt + Shift + L</kbd> for Saved.</footer>
+</main>
+</body></html>

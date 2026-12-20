@@ -55,7 +55,7 @@ class AnnotationCache:
         for module in MODULES.values():
             if getattr(module, "caption_readings", None):
                 values = options(module)
-                if values["enabled"]:
+                if values["enabled"] or values.get("variant"):
                     self.enabled[module.code] = values
 
     def spans(self, line, feed):
@@ -67,20 +67,28 @@ class AnnotationCache:
         if not module or module.code not in self.enabled:
             return ()
         values = self.enabled[module.code]
-        if feed not in module.caption_readings["feeds"][2][values["feeds"]]:
+        variant = values.get("variant", False)
+        ruby = values["enabled"] and feed in module.caption_readings["feeds"][2][values["feeds"]]
+        if not ruby and not variant:
             return ()
-        key = module.code, str(text), values["script"]
+        script = module.caption_variant.script if variant else values["script"]
+        key = module.code, str(text), script, variant
         if key not in self.cache:
             self.jobs[key] = module
             return ()
         self.cache.move_to_end(key)
-        spans = self.cache[key]
+        spans, substitutions = self.cache[key]
+        if not ruby:
+            spans = ()
         if hasattr(module, "annotated_words"):
             hidden = cfg.get(cfg.exclusions).get(module.code, {})
             spans = ((a, b, label) for a, b, label, keys in spans
                      if not any(hidden.get(k, 0) & 2 for k in keys))
-        return [(a, b, label, values["size"], values["opacity"])
+        rows = [(a, b, label, values["size"], values["opacity"])
                 for a, b, label in projected(line, spans)]
+        # Scale zero paints a substitute in place, with no extra reading row.
+        rows.extend((a, b, label, 0, 100) for a, b, label in projected(line, substitutions))
+        return sorted(rows)
 
     def submit(self):
         if self.busy or not self.jobs:
@@ -89,7 +97,9 @@ class AnnotationCache:
         self.busy = True
 
         def calculate():
-            return {key: getattr(module, "annotated_words", module.annotate)(key[1], key[2]) for key, module in jobs.items()}
+            return {key: (getattr(module, "annotated_words", module.annotate)(key[1], key[2]),
+                          module.caption_variant.spans(key[1]) if key[3] else ())
+                    for key, module in jobs.items()}
 
         def done(results):
             self.busy = False
@@ -98,7 +108,7 @@ class AnnotationCache:
                 self.cache.popitem(last=False)
             self.owner.draw()
 
-        run_async(calculate, done, self.owner, lambda _: done(dict.fromkeys(jobs, ())))
+        run_async(calculate, done, self.owner, lambda _: done(dict.fromkeys(jobs, ((), ()))))
 
 
 OBJECT = int(QTextFormat.UserObject) + 1
@@ -144,6 +154,8 @@ class ReadingObject(QPyTextObject):
 
     def intrinsicSize(self, doc, pos, fmt):
         _, _, base, top = self.metrics(fmt)
+        if not fmt.property(SCALE):
+            return QSizeF(base.horizontalAdvance(fmt.property(LABEL)), base.ascent())
         width = max(base.horizontalAdvance(fmt.property(BASE)), top.horizontalAdvance(fmt.property(LABEL))+2)
         return QSizeF(width, top.height() + base.ascent())
 
@@ -151,12 +163,14 @@ class ReadingObject(QPyTextObject):
         font, small, base, top = self.metrics(fmt)
         painter.save()
         painter.setPen(fmt.foreground().color())
-        for key, face, metrics, y in ((BASE, font, base, rect.bottom()),
-                                      (LABEL, small, top, rect.top()+top.ascent())):
+        layers = [(BASE, font, base, rect.bottom())]
+        if fmt.property(SCALE):
+            layers.append((LABEL, small, top, rect.top()+top.ascent()))
+        for key, face, metrics, y in layers:
             if key == LABEL:
                 painter.setOpacity(fmt.property(OPACITY)/100)
             painter.setFont(face)
-            value = fmt.property(key)
+            value = fmt.property(key if fmt.property(SCALE) else LABEL)
             if key == BASE and any(a <= pos < b for a, b, _ in self.browser.emphasis):
                 paint_emphasis(painter, face, value, rect.left(), y, rect.width())
             else:

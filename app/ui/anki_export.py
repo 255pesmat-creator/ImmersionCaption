@@ -1,6 +1,4 @@
 """Saved library card templates and explicit export actions."""
-import json
-import os
 from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths, QUrl, Qt
@@ -11,33 +9,12 @@ from qfluentwidgets import BodyLabel, CheckBox, ComboBox, LineEdit, PushButton, 
 
 from ..core import anki_export as anki
 from qfluentwidgets import isDarkTheme
-from ..paths import data_dir
 from .async_utils import run_async
 
 
 def settings():
     root = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) or str(Path.home())
-    defaults = dict(wordAudioVersion=1, deck="ImmersionCaption", folder=str(Path(root)/"ImmersionCaption"),
-                    direct=False, preset="Context", templates={k: anki.defaults(k) for k in anki.PRESETS})
-    try:
-        cfg = json.loads((data_dir()/"anki.json").read_text("utf8"))
-        if not isinstance(cfg, dict) or not isinstance(cfg.get("templates"), dict):
-            return defaults
-        for name in anki.PRESETS:
-            template = cfg["templates"].setdefault(name, anki.defaults(name))
-            if "wordAudioVersion" not in cfg and "audio" in template["front"] + template["back"]:
-                template["back"].append("word_audio")
-        cfg["wordAudioVersion"] = 1
-        if (cfg["preset"] in anki.PRESETS and isinstance(cfg["direct"], bool)
-                and all(isinstance(cfg[k], str) and cfg[k].strip() for k in ("deck", "folder"))
-                and all(isinstance(cfg["templates"][name]["highlight"], bool)
-                        and all(isinstance(cfg["templates"][name][side], list)
-                                and all(k in anki.FIELDS for k in cfg["templates"][name][side])
-                                for side in ("front", "back")) for name in anki.PRESETS)):
-            return cfg
-    except (OSError, KeyError, TypeError, ValueError):
-        pass
-    return defaults
+    return anki.settings(anki.settings_dir(), root)
 
 
 class Templates(QDialog):
@@ -192,10 +169,7 @@ class Templates(QDialog):
             QMessageBox.warning(self, "Anki", "Enter a deck name and assign fields to both sides of each template.")
             return
         try:
-            target = data_dir()/"anki.json"
-            tmp = target.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.cfg, ensure_ascii=False), "utf8")
-            os.replace(tmp, target)
+            anki.write_settings(self.cfg)
         except OSError:
             QMessageBox.warning(self, "Anki", "Could not save card settings.")
             return

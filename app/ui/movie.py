@@ -102,6 +102,15 @@ class Movie(QWidget):
         ws.page.layout_button.setText("Layout · Movie mode")
         self.select(0)
 
+    def owns_shortcut_target(self, target):
+        """Qt can deliver a fullscreen key to the native video or either tool window."""
+        if not self.isVisible() or self.isMinimized() or self.editing():
+            return False
+        windows = (self, self.caption, self.bar)
+        if isinstance(target, QWindow):
+            return target in self.surfaces or any(target is w.windowHandle() for w in windows)
+        return isinstance(target, QWidget) and target.window() in windows
+
     def editing(self):
         return self.editor is not None and self.editor.isVisible()
 
@@ -266,6 +275,10 @@ class Movie(QWidget):
         browser = strip.text
         finals, partial = getattr(page.display, self.key).last_lines(1)
         line = partial or (finals[-1] if finals else "")
+        translation = (page.translations.get(page.display.latest)
+                       if page.reveal and self.key != "english" and finals and not partial else None)
+        if translation:
+            line = translation
         # Use media time so pausing and buffering preserve the current subtitle.
         self.hide_at = None
         if line and not partial:
@@ -284,14 +297,14 @@ class Movie(QWidget):
             strip.hide()
             strip.signature = None
             return
-        browser.lines = [line] if self.key != "english" else []
+        browser.lines = [line] if self.key != "english" and not translation else []
         bind_lines(browser, page, getattr(page.display, "latest", 0), int(bool(finals)))
         spans = self.ws.annotations.spans(line, self.key) if browser.lines else ()
         width = int(self.width() * .86)
         size = max(21, min(54, round(self.height() / 27)))
         size = round(size * cfg.get(cfg.movieSize) / 100)
         family = cfg.get(cfg.movieFont)
-        signature = self.key, line, spans, width, size, family
+        signature = self.key, line, spans, width, size, family, bool(translation)
         if signature != strip.signature:
             strip.signature = signature
             browser.clear_emphasis()

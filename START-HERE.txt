@@ -1,4 +1,4 @@
-ImmersionCaption 0.15.3 Alpha | Windows 10/11 x64 playtest
+ImmersionCaption 0.17.8 Alpha | Windows 10/11 x64 playtest
 
 First session
 1. Install Setup for your account OR extract the entire Portable ZIP into
@@ -13,8 +13,25 @@ First session
    Returning users keep their preferences and skip this wizard.
    Use Settings > Speech & Translation to change either model or install
    GPU support. Automatic selects a supported NVIDIA GPU when available.
-4. Open Immersion, choose a short Japanese audio or video file and start.
-   Allow time for captions to buffer. Hover for a definition or click a
+4. Open a local file in Immersion and press Play or Space. The last file
+   reopens paused at your saved position. Close file clears the bookmark.
+   Settings > Audio controls Resume last file, Original captions and English translation.
+   Choose each independently. With English subtitles alone, Whisper listens
+   for the original. With only original subtitles, enable the English panel
+   and select an installed translation-capable model for English output.
+   Automatic prefers matching SRT/VTT files or embedded text, then Whisper.
+   Matched English dialogue helps choose inline and popup meanings even
+   when the English panel is hidden. Saved subtitles keep their wording.
+   Hold T to see the full translation in Original or Immersion captions,
+   including Movie Mode. Settings > Shortcuts lets you rebind it, switch to
+   Toggle or turn it off. Automatic prepares hidden translations when the
+   speed check fits the 9-second buffer. Instant prepares them in advance.
+   On demand waits for the shortcut. An open English panel always requests
+   continuous translations, which can increase processing time.
+   Example names are film.mkv, film.ja.srt and film.en.vtt. Word timing
+   from subtitles uses estimated speech and pause boundaries.
+   Choose Whisper for burned-in or image
+   subtitles to transcribe speech instead. Hover for a definition or click a
    word, then save it. Right-click a completed caption to save a sentence.
 5. Open Saved to review, edit or play examples. Word audio uses approximate
    timing. Trim it manually or import a short PCM WAV if needed.
@@ -41,6 +58,22 @@ Optional tools
 - Cards & deck controls Front, Back, Both or Off for each field. Exports
   can include private notes and recordings. No automatic Anki sync.
 
+Optional Brave integration (Setup 0.17.5 and later)
+The helper supports both the unpacked test ID and the reserved Web Store ID.
+Use one edition per browser profile. The following steps are for unpacked testing.
+1. Leave the YouTube helper checked in Setup. Install Japanese during setup
+   or from Pack downloads. No separate Python installation is required.
+2. Open Settings > Browser integration. If using the portable build,
+   register the helper there. Choose Copy extension folder path.
+3. Open brave://extensions in Brave. Enable Developer mode, choose
+   Load unpacked and paste the folder path into the folder picker.
+4. Refresh YouTube and click IC on a video with Japanese captions.
+   The desktop window can stay closed. Opening Saved also tests the helper.
+5. Refresh registration status to see the last extension contact time.
+   After upgrades, reload the extension and refresh open YouTube tabs.
+   Before moving a portable build, unregister its helper. Remove the
+   extension in Brave when you no longer use it.
+
 Troubleshooting and privacy
 - Missing downloads? Use Settings > Languages to install the matching
   Japanese 1.6.0 ZIP. For offline setup, put verified pack ZIPs beside
@@ -55,4 +88,4 @@ Troubleshooting and privacy
   post raw logs, personal recordings or databases in public issues.
 - Feedback and known limitations
   https://github.com/255pesmat-creator/ImmersionCaption/issues
-  Include 0.15.3 Alpha, Windows version, model, CPU/GPU and reproduction steps.
+  Include 0.17.8 Alpha, Windows version, model, CPU/GPU and reproduction steps.

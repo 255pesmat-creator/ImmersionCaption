@@ -32,8 +32,8 @@ def folder():
     return local_data_dir() / 'summary' / 'qwen3-1.7b-b13358'
 
 
-def installed():
-    root = folder()
+def installed(root=None):
+    root = root or folder()
     try:
         return (root / MODEL.name).stat().st_size == MODEL.size and all(
             (root / name).is_file() for name in (SERVER, 'llama-server-impl.dll', 'llama.dll', 'ggml.dll'))

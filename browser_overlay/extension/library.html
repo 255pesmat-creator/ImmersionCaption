@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Saved · ImmersionCaption</title><link rel="stylesheet" href="library.css"><script defer src="library.js"></script><script defer src="library-audio.js"></script><script defer src="library-rules.js"></script><script defer src="library-clips.js"></script><script defer src="library-cards.js"></script></head>
+<body><main>
+<header><svg width="28" height="34" viewBox="0 0 28 34" fill="none" aria-hidden="true"><path d="M3 31V7Q3 3 7 3H21Q25 3 25 7V31L14 22Z" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/></svg>
+<h1>Saved</h1><span>ImmersionCaption</span><button id="refresh">Refresh</button></header>
+<nav aria-label="Library sections"><button id="savedTab" aria-pressed="true">Saved</button><button id="rulesTab" aria-pressed="false">Inclusions &amp; exclusions</button><button id="cardsTab" aria-pressed="false">Anki</button></nav>
+<div class="grid" id="workspace">
+<section class="library"><div class="search"><input type="search" id="find" placeholder="Search words, sentences or notes" aria-label="Search Saved"></div>
+<div class="bar"><label><input type="checkbox" id="page"> Select page</label><button id="all">Select all results</button><small id="count"></small></div>
+<div id="entries"></div>
+<div class="bar"><button id="prev">Previous</button><span id="num"></span><button id="next">Next</button></div>
+</section>
+<div class="right">
+<section id="detail"><small>EXAMPLE</small><h2 id="word">Select an example</h2><div id="readings"></div><p id="sentence" lang="ja"></p><p id="translation"></p>
+<p id="meanings"></p><p id="notes"></p><div class="actions"><button id="playWord" disabled>▶ Word</button><button id="playSentence" disabled>▶ Sentence</button>
+<button id="trimWord" disabled>Set word timing</button><button id="edit" disabled>Edit saved text</button>
+<button id="removeEntry" class="danger" disabled>Delete example</button></div><div id="inlineRules" hidden></div></section>
+<section id="anki"><div class="bar"><h2>Anki</h2><span id="selected"></span></div>
+<div class="fields"><label>Deck<input id="deck" list="decks" autocomplete="off"><datalist id="decks"></datalist></label><button id="load">Load decks</button>
+<label>Card template<select id="preset"></select></label></div>
+<div id="custom" hidden>
+<div class="bar"><h3>Card fields</h3><button id="defaultLayout">Use defaults</button><button id="resetLayout">Revert</button></div>
+<div id="placements"></div>
+<label class="highlight"><input type="checkbox" id="highlight"> Highlight the saved word in the sentence</label>
+<div class="actions"><button class="primary" id="saveLayout">Save template &amp; deck</button><span id="dirty"></span></div>
+<p class="hint">Saved templates are shared with desktop. The export folder and connection mode stay unchanged.</p>
+</div>
+<div class="preview"><div><small>FRONT</small><div id="front"></div></div><div><small>BACK</small><div id="back"></div></div></div>
+<div class="actions"><button id="send" class="primary">Send to Anki</button><button id="package">Export .apkg</button><button id="clear">Clear selection</button></div>
+<p class="hint">Send requires AnkiConnect. Export works offline. Change the card layout in Anki above.</p></section>
+</div></div>
+<section id="rules" hidden>
+<div class="bar"><h2>Word preferences</h2><small id="ruleCount"></small></div>
+<p class="hint">Changes apply immediately in captions and the desktop app. Hover or focus a word for its dictionary entry.</p>
+<div class="fields"><label>Language<select id="language"></select></label><label>Search<input type="search" id="ruleSearch" placeholder="Find a word"></label>
+<label>Show<select id="ruleFilter"><option value="0">All preferences</option><option value="4">Translate more often</option><option value="1">Hide translation</option><option value="2">Hide readings</option></select></label></div>
+<div id="rulesList"></div>
+<div class="bar"><button id="rulesPrev">Previous</button><span id="rulePage"></span><button id="rulesNext">Next</button></div></section>
+<div role="status" id="message"></div></main>
+<dialog id="editor"><form><h2>Edit saved text</h2><label>Definitions<textarea id="defs" rows="5" maxlength="12000"></textarea></label><label>Translation<textarea id="trans" rows="3" maxlength="12000"></textarea></label><label>Notes<textarea id="memo" rows="3" maxlength="12000"></textarea></label>
+<p id="editError" role="alert"></p><div class="actions"><button class="primary">Save changes</button><button type="button" id="cancel">Cancel</button></div></form></dialog>
+<dialog id="clipEditor" aria-labelledby="clipTitle">
+<h2 id="clipTitle">Set word timing</h2><p id="clipSentence"></p>
+<p class="hint">Drag across the waveform or adjust the times below. The original sentence stays unchanged.</p>
+<canvas id="wave" width="960" height="160" aria-label="Sentence waveform"></canvas>
+<div class="bar"><small>0 s</small><small id="duration"></small></div>
+<div class="fields"><label>Start (seconds)<input id="clipStart" type="number" min="0" step="0.001"></label>
+<label>End (seconds)<input id="clipEnd" type="number" min="0" step="0.001"></label></div>
+<p id="clipInfo" role="status"></p><p id="clipError" role="alert"></p>
+<div class="actions"><button id="listenRange">▶ Preview</button><button id="cancelClip">Cancel</button><button class="primary" id="saveClip">Save word audio</button></div>
+</dialog>
+</body></html>

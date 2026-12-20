@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "ImmersionCaption",
+  "version": "0.17.8",
+  "permissions": [
+    "storage",
+    "nativeMessaging",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "service.js"
+  },
+  "action": {
+    "default_title": "Toggle ImmersionCaption"
+  },
+  "options_page": "library.html",
+  "commands": {
+    "saved-library": {
+      "description": "Open Saved and Anki",
+      "suggested_key": {"default":"Alt+Shift+L"}
+    },
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+I"
+      }
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "settings.js", "recap-window.js", "summary.js", "playback.js", "sentence.js", "overlay.js",
+        "toggle.js"
+      ]
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvn+L4GhdVX2kTERWql4Lv6Uji3yiaWRfojmWTOUubGwtBMqi8fE27RaEsgXazsRrqLMhs1vj3Yf0o0CdpyEnpXQEIdYwCbCKUdSm6N4HlEoGbTmx2ng2XBqVdf3m0IdsiPIaeRVblAuW40lfslN5yRkXsiX5J5HM+C79DY7LOOpj/PsWZsRIjKx+TpTtUCq/+MHoHym2mcL2Me91pCuxksrhE0nDFDSJfb8K1dABFFMTPKVtM5cVIQKMDDsBPXGuhftXgDwCSIEVCIvc/NSO4WnG7fK4UiIrUFoGoreIyGcB0VMEYA3K9pOzX7ZaKjKcyNax09QRFslxOVKfHFzFfQIDAQAB"
+}

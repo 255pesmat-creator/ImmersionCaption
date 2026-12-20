@@ -83,3 +83,59 @@ class ContextTests(TestCase):
         old = SimpleNamespace(lookup=Mock(return_value=None))
         lookup_word(old, line, 3)
         old.lookup.assert_called_once_with(line, 3, None)
+
+    def test_matched_subtitle_dialogue(self):
+        from app.native_packs.english_context import dialogue
+        for text, word, subtitle, expected in (
+            ("これが高い", "高い", "MAN: [loud music] This costs a fortune!", "expensive"),
+            ("これが高い", "高い", "She's taller.", "tall"),
+            ("これが高い", "高い", "It's pricey.", "expensive"),
+            ("これが重い", "重い", "This is heavier.", "heavy"),
+            ("これが安い", "安い", "That's affordable.", "inexpensive"),
+            ("これが高い", "高い", "[loud music]", ""),
+            ("これが高い", "高い", "Tall and pricey.", ""),
+            ("背が高い", "高い", "It costs too much.", "tall"),
+            ("これが高い。これが高い。", "高い", "It's pricier. She's taller.", ""),
+        ):
+            with self.subTest(subtitle=subtitle):
+                self.check_hint(text, word, expected, dialogue(subtitle))
+
+    def test_bound_subtitle_preserves_example(self):
+        from app.core.controller import AsrWorker
+        from app.core.subtitles import Cue, Tracks, SubtitleSession
+        from app.ui.saved import bind_lines
+        subtitle = "SALLY: It's pricey."
+        session = SubtitleSession(Tracks("ja", translation=(Cue(1, 3, subtitle),)), 0)
+        for end, expected in ((3, "expensive"), (1.5, "")):
+            phrase = {}
+            AsrWorker._matched_translation(phrase, session, session.match(1, end))
+            page = SimpleNamespace(modules={1:"ja"}, clips={}, timings={}, profile="ja",
+                live=SimpleNamespace(captions=SimpleNamespace(spans={})),
+                translations={1:phrase["text"]}, subtitle_context={1:phrase["subtitle_context"]})
+            browser = SimpleNamespace(lines=["これが高い"])
+            bind_lines(browser, page, 1, 1)
+            line = browser.lines[0]
+            self.assertEqual(line.example.translation, subtitle)
+            self.assertEqual(lookup_word(self.ja, line, 3).context_gloss, expected)
+        self.assertFalse(session.match(4, 5))
+        self.assertEqual(session.context, "")
+
+    def test_high_density_keeps_inflections_and_lemma_keys(self):
+        text = "私は学校で勉強しています。ご飯を食べました。"
+        entries = self.ja.analyze(text)
+        low = self.ja.render(text, entries, 50, 0, "", {}, 1)
+        high = self.ja.render(text, entries, 100, 0, "", {}, 1)
+        self.assertGreater(len(high.picks), len(low.picks))
+        self.assertIn("勉強しています (study)", high)
+        self.assertIn("食べました (eat)", high)
+        self.assertNotIn("(eat)", low)
+        self.assertEqual(self.ja.render(text, entries, 0, 0, "", {}, 1), text)
+        for p in high.picks:
+            self.assertEqual(text[p.token.start:p.token.end], p.token.surface)
+        pick = next(p for p in high.picks if p.token.lemma == "食べる")
+        self.assertEqual(lookup_word(self.ja, text, pick.token.start, pick).key, "食べる")
+        filtered = [e for e in entries if self.ja.word_key(e.token) != "食べる"]
+        self.assertNotIn("(eat)", self.ja.render(text, filtered, 100, 0, "", {}, 1))
+
+    def test_duration_question(self):
+        self.check_hint("駅まで歩いて何分かかりますか。", "何分", "how many minutes")

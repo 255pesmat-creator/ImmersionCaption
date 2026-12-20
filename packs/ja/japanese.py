@@ -10,6 +10,7 @@ from app.immersion.contracts import Definition, Entry, Token as BaseToken
 @dataclass(frozen=True, slots=True)
 class Token(BaseToken):
     common: bool | None = None
+    assisted: bool = False
 
     @property
     def candidate(self) -> bool:
@@ -43,6 +44,14 @@ def segment(text: str) -> list[Token]:
         pos, subtype = word.part_of_speech()[:2]
         tokens.append(Token(start, end, text[start:end], word.dictionary_form(),
                             word.reading_form(), pos, subtype, word.is_oov()))
+    # Sudachi can split 何分 or read it as なにぶん even before a duration verb.
+    if "何分" in text:
+        for i in reversed(range(len(tokens))):
+            t = tokens[i]
+            if t.surface in {"何", "何分"} and text.startswith(("何分かか", "何分掛か"), t.start):
+                stop = i + (2 if t.surface == "何" else 1)
+                if stop <= len(tokens) and tokens[stop-1].end == t.start + 2:
+                    tokens[i:stop] = [Token(t.start, t.start+2, "何分", "何分", "ナンプン", "名詞", "普通名詞", False)]
     return tokens
 
 
@@ -71,6 +80,14 @@ class Japanese:
     def hover_words(text):
         return tuple((t.start, t.end) for t in segment(text)
                      if t.pos not in {"補助記号", "記号", "空白"})
+
+    @staticmethod
+    @lru_cache(maxsize=64)
+    def timing_weights(text):
+        """Approximate mora counts. Small combining kana share the previous beat."""
+        return tuple((t.start, t.end, max(1, sum(c not in "ャュョァィゥェォヮ"
+                                                   for c in (t.reading or t.surface))))
+                     for t in segment(text) if t.pos not in {"補助記号", "記号", "空白"})
 
     @staticmethod
     def word_key(token):
@@ -143,7 +160,11 @@ class Japanese:
 
     def analyze(self, text):
         from .mix import analyze
-        return [Entry(token, senses) for token, senses in analyze(text)]
+        return [Entry(token, senses) for token, senses in analyze(text, expanded=True)]
+
+    @staticmethod
+    def density_units(entries):
+        return sum(not token.assisted for token, _ in entries)
 
     supports_priority = True
 

@@ -9,7 +9,9 @@ class MediaSegment:
     oldest = 0
     period = 1.
 
-    def __init__(self, offset):
+    def __init__(self, offset, tracks=None):
+        from ..core.subtitles import SubtitleSession
+        self.subtitles = SubtitleSession(tracks, offset) if tracks else None
         self.offset = offset
         self.output = TimedQueue()
         self.ended = False
@@ -39,13 +41,15 @@ class MediaSegment:
 
 class MediaSource:
     """Each seek invalidates queued samples and any inference still in flight."""
-    def __init__(self):
-        self.segment = MediaSegment(0.)
+    def __init__(self, offset=0., tracks=None):
+        self.tracks = tracks
+        self.subtitle_source = bool(tracks and tracks.has_source)
+        self.segment = MediaSegment(offset, tracks)
 
     def seek(self, seconds):
         old = self.segment
         old.valid = False
-        self.segment = MediaSegment(seconds)
+        self.segment = MediaSegment(seconds, self.tracks)
         old.output.clear()
 
     def push(self, audio):

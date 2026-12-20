@@ -12,7 +12,8 @@ from .context import unanswered
 
 
 class Engine:
-    def __init__(self):
+    def __init__(self, root=None):
+        self.root = root
         self._lock = Lock()
         self._child = None
 
@@ -42,9 +43,9 @@ class Engine:
             conn.close()
 
     def _start(self, cancel):
-        if not component.installed():
+        if not (component.installed(self.root) if self.root else component.installed()):
             raise RuntimeError('Install the summary component first.')
-        root = component.folder().resolve()
+        root = (self.root or component.folder()).resolve()
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             self._port = sock.getsockname()[1]

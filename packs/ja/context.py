@@ -39,7 +39,7 @@ _USAGE = {
     "払う": {"お金を": "pay", "代金を": "pay", "料金を": "pay", "家賃を": "pay", "ほこりを": "brush off"},
     "直す": {"間違いを": "correct", "誤りを": "correct", "自転車を": "repair", "車を": "repair",
            "時計を": "repair", "パソコンを": "repair"},
-    "かかる": {"電話が": "come in", "時間が": "take", "お金が": "cost", "費用が": "cost"},
+    "かかる": {"何分": "take", "電話が": "come in", "時間が": "take", "お金が": "cost", "費用が": "cost"},
     "通う": {"学校に": "attend", "大学に": "attend", "会社に": "commute to"},
     "取る": {"休みを": "take", "予約を": "make", "メモを": "take", "席を": "reserve", "点を": "score"},
     "入る": {"部屋に": "enter", "店に": "enter", "クラブに": "join", "チームに": "join", "会社に": "join"},
@@ -140,6 +140,7 @@ def gloss(senses, english=""):
 
 
 _FOLLOWING = {
+    "何分": {"かか": "how many minutes", "掛か": "how many minutes"},
     "クラブ": {"に入": "club", "に加": "club", "の部員": "club"},
     "話": {"の続き": "story", "をする": "conversation"},
     "道": {"を聞": "way", "に迷": "way", "を渡": "road", "を歩": "road"},

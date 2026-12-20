@@ -1,18 +1,20 @@
-# ImmersionCaption v0.15.3 Alpha for Windows
+# ImmersionCaption 0.17.8 · Windows playtest
 
-**[Download Windows Setup](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.15.3-alpha/ImmersionCaption-0.15.3-Setup.exe)** · [Portable ZIP](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.15.3-alpha/ImmersionCaption-0.15.3-Portable.zip) · [First session](https://github.com/255pesmat-creator/ImmersionCaption/blob/v0.15.3-alpha/START-HERE.txt) · [Checksums](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.15.3-alpha/SHA256.txt)
+**[Download Windows Setup](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.17.8-alpha/ImmersionCaption-0.17.8-Setup.exe)** · [Portable ZIP](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.17.8-alpha/ImmersionCaption-0.17.8-Portable.zip) · [Checksums](https://github.com/255pesmat-creator/ImmersionCaption/releases/download/v0.17.8-alpha/SHA256.txt)
 
-Use Setup for a normal install on Windows 10 or 11 x64. To try the app in isolation, extract the portable ZIP into a new writable folder and run ImmersionCaption.exe. Both downloads include Python and are unsigned. The source archives are for developers.
+For Windows 10 or 11 x64. Both builds include Python and are unsigned. For a normal installation choose Setup. Back up your profile and close the previous version before upgrading. For portable use, extract the entire ZIP into a writable folder. Keep the portable marker beside the executable.
 
-## Changes since v0.14.10
+## What's new since 0.15.3
 
-- Choose study tools, pronunciation, speech models, GPU support and optional summaries in one first-run wizard.
-- Change Live and Immersion models independently under Settings → Speech & Translation. Try Base alone for a smaller download.
-- Automatic acceleration selects a compatible NVIDIA GPU when available and falls back to CPU. Large V3 and GPU support require several GB.
-- Download standard VB-CABLE through Settings → Audio for delayed system sound. Installation requires Windows administrator approval and a restart. Local files and Live work without it. [VB-CABLE](https://www.vb-cable.com/) is donationware by VB-Audio. [Contributions are welcome](https://vb-audio.com/Services/licensing.htm).
+- Study Japanese captions in Brave with dictionary lookups, saved vocabulary, pronunciation, optional summaries and Anki export. The Windows helper runs on demand.
+- Switch kana to rōmaji in the Japanese pack, customize word assistance and reuse your saved examples across desktop and browser.
+- Adjust saved word audio and review the sentence translation. Audio boundaries are estimates and may need manual adjustment.
+- Use available subtitles for local playback, change the level of English assistance and switch temporarily to English with T.
 
-## Upgrading
+## Browser setup
 
-Close the app and back up your profile. Run Setup again under the same account. For portable, extract over your backed-up copy and keep the portable marker. Japanese 1.6.0 remains compatible. The attached language ZIP is only needed for manual installation.
+Select browser integration during Setup, then install Japanese. Open Settings → Browser integration to check registration. The [unpacked edition](https://github.com/255pesmat-creator/ImmersionCaption/blob/v0.17.8-alpha/browser_overlay/BRAVE.md) works while the Chrome Web Store listing is pending. Use one edition per browser profile. Browser captions require a supported Japanese track. Only use material you have permission to access and save.
 
-[Report a problem](https://github.com/255pesmat-creator/ImmersionCaption/issues/new?template=playtest.md) with your Windows version, model and steps. Remove private content from screenshots. This playtest is separate from stable updates.
+[Privacy policy](https://255pesmat-creator.github.io/ImmersionCaption/privacy.html) · [Report a problem](https://github.com/255pesmat-creator/ImmersionCaption/issues/new?template=playtest.md)
+
+Japanese 1.6.0 is unchanged and retains its original archive name. Existing installations can reuse it. Summaries, voices and speech models are separate downloads. This public playtest stays outside the stable update channel.

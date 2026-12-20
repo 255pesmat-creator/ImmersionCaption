@@ -1,4 +1,4 @@
-# Optional discussion engine · v0.11.6
+# Optional discussion engine · v0.14.9
 
 Open Settings → Summary or follow the link in Pack downloads. Download the component, turn on **Enable local summary engine**, then choose **Test with sample**. The fixed example changes a café meeting to a library. The speech bubble checkbox on the left controls the same engine. When grayed out, hover to see where to install it. Turning it on in Immersion opens the discussion panel. Use ↻ to summarize heard captions and ≡ to inspect their source. Press S for a ten-second recap even when the panel is hidden. Change the binding in Settings → Shortcuts.
 
@@ -14,7 +14,7 @@ The server runs on loopback with a random bearer token, no proxy, two lower-prio
 
 ## Integration boundary
 
-SummaryService.request() reads the existing caption model on demand. It returns a request acceptance flag. The ready signal carries a kind, text and a tuple of source records (ID, start, end, text). The consumer must clear stale results on invalidated and label excerpts separately. The sample path uses synthetic text. The session path checks playback position, audio output latency, rewind and source changes. It uses at most ten completed caption records, 90 seconds and 900 characters. An unanswered question yields an excerpt. No cumulative state or additional conversation log is stored.
+SummaryService.request() reads the existing caption model on demand. It returns a request acceptance flag. The ready signal carries a kind, text and a tuple of source records (ID, start, end, text). The consumer must clear stale results on invalidated and label earlier recaps and brief topic fallbacks separately. The sample path uses synthetic text. The session path checks playback position, audio output latency, rewind and source changes. It uses up to ten records and 900 characters from the 90 seconds ending at the latest heard phrase. Paused playback can include a word-timed prefix. A question is reported without answering it. A rejected output gets one retry with earlier dialogue or a shorter prompt. If needed, the service reuses a valid earlier recap or extracts topic terms. One verified recap is cached in memory. No additional conversation log is stored.
 
 ## Performance
 
@@ -24,7 +24,7 @@ Settings → Summary saves the performance preference and idle unload interval (
 - **Responsive** starts as soon as the worker is free even if playback is buffering.
 - **Conservative** also defers new work for low file readiness and for five seconds after a latency or scheduling warning.
 
-Requests capture only the finalized lines already heard at the time of the request. The ten-second popup countdown starts when the result arrives. The same input reuses an active job. Changed input replaces the single pending request. An older result is suppressed when a newer request is pending. Ordinary timing warnings never cancel a running generation. The queue retries every 200 ms and when the preference changes. Seeking, clearing captions, disabling the engine or rewinding before the captured text can invalidate a request. An unanswered question can return a source excerpt without inference.
+Requests capture only speech already heard at the time of the request. The ten-second popup countdown starts when the result arrives. The same input reuses an active job. Changed input replaces the single pending request. An older result is suppressed when a newer request is pending. Ordinary timing warnings never cancel a running generation. The queue retries every 200 ms and when the preference changes. Seeking, clearing captions, disabling the engine or rewinding before the captured text can invalidate a request. Paused playback bypasses pressure deferral. When playing, pressure delays are limited to two seconds for Balanced and five for Conservative, excluding time spent waiting for an active generation.
 
 The English native pack supplies the prompt. Automatic periodic recaps and cumulative summaries remain future work.
 

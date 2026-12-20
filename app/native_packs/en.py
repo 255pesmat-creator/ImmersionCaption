@@ -6,6 +6,20 @@ class WhisperEnglish:
     target = "en"
     live_translate = True
 
+    @staticmethod
+    def matches_subtitles(text):
+        import re
+        words = re.findall(r"[a-z]+", text.lower())
+        hints = set("i the you are we is it that this what where why how my your have not don hello thanks thank yes please can just".split())
+        letters = [c for c in text if c.isalpha()]
+        return (bool(letters) and sum(c.isascii() for c in letters) >= .9 * len(letters)
+                and len(hints.intersection(words)) >= min(2, len(words)//5 + 1))
+
+    @staticmethod
+    def subtitle_context(text):
+        from .english_context import dialogue
+        return dialogue(text)
+
     def supports(self, model):
         return bool(model.translate)
 

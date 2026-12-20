@@ -59,6 +59,10 @@ VERSION_INFO = VSVersionInfo(
 CONSOLE = os.environ.get("ALC_CONSOLE", "0") == "1"
 
 datas = [
+    *[(str(p), "app/pack_features/" + p.parent.name)
+      for p in Path(ROOT, "packs").glob("*/caption_variant.py")],
+    *[(os.path.join(ROOT, "browser_overlay", "extension", pattern), "app/browser")
+      for pattern in ("*.js", "*.css", "*.html", "manifest.json")],
     (os.path.join(ROOT, "app", "models", "catalog.json"), "app/models"),
     (os.path.join(ROOT, "app", "assets"), "app/assets"),
 ]

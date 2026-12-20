@@ -65,10 +65,13 @@ def render(row, layout, audio="", word_audio=""):
 def card_fields(row, layout):
     sounds = []
     markers = {}
+    keys = layout["front"] + layout["back"]
+    snapshot = (saved.export_audio(row, "audio" in keys, "word_audio" in keys)
+                if "entry_uid" in row else None)
     for key, size, reader in (("word_audio", "word_size", saved.word_clip), ("audio", "size", saved.clip)):
         if not row.get(size) or key not in layout["front"] + layout["back"]:
             continue
-        pcm = reader(row["id"])
+        pcm = snapshot[key] if snapshot is not None else reader(row["id"])
         if not pcm or len(pcm) != row[size]:
             raise ValueError("Saved audio changed. Reopen Saved and try again.")
         filename = "ic_" + sha256(pcm).hexdigest()[:24] + ".wav"
@@ -185,3 +188,46 @@ def decks():
         return sorted(request("deckNames"), key=str.casefold)
     except (OSError, http.client.HTTPException) as exc:
         raise ValueError("Open Anki with AnkiConnect enabled, then click Load decks.") from exc
+
+
+def settings_dir():
+    from ..paths import shared_library, data_dir, _roaming_app_data
+    return _roaming_app_data() if shared_library() else data_dir()
+
+
+def write_settings(cfg):
+    folder = settings_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w", encoding="utf8") as stream:
+        tmp = Path(stream.name)
+        json.dump(cfg, stream, ensure_ascii=False)
+    try:
+        tmp.replace(folder / "anki.json")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def settings(profile, root):
+    """Read the shared deck and templates without loading desktop UI code."""
+    fallback = dict(wordAudioVersion=1, deck="ImmersionCaption", folder=str(Path(root)/"ImmersionCaption"),
+                    direct=False, preset="Context", templates={k: defaults(k) for k in PRESETS})
+    try:
+        cfg = json.loads((profile/"anki.json").read_text("utf8"))
+        if not isinstance(cfg, dict) or not isinstance(cfg.get("templates"), dict):
+            return fallback
+        for name in PRESETS:
+            template = cfg["templates"].setdefault(name, defaults(name))
+            if "wordAudioVersion" not in cfg and "audio" in template["front"] + template["back"]:
+                template["back"].append("word_audio")
+        cfg["wordAudioVersion"] = 1
+        if (cfg["preset"] in PRESETS and isinstance(cfg["direct"], bool)
+                and all(isinstance(cfg[k], str) and cfg[k].strip() for k in ("deck", "folder"))
+                and all(isinstance(cfg["templates"][name]["highlight"], bool)
+                        and all(isinstance(cfg["templates"][name][side], list)
+                                and all(k in FIELDS for k in cfg["templates"][name][side])
+                                for side in ("front", "back")) for name in PRESETS)):
+            return cfg
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return fallback
+

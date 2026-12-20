@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGridL
                                QKeySequenceEdit, QLineEdit, QPlainTextEdit, QTextEdit)
 from qfluentwidgets import CaptionLabel, PushButton, TitleLabel
 
-from ..config import cfg
+from ..config import cfg, native
 
 
 ACTIONS = {
@@ -24,6 +24,7 @@ ACTIONS = {
     "larger": ("Movie captions larger", "+"),
     "smaller": ("Movie captions smaller", "-"),
     "recap": ("Quick recap", "S"),
+    "translation": (f"Show full {native.name} translation", "T"),
 }
 PORTABLE = QKeySequence.PortableText
 
@@ -48,6 +49,23 @@ class ShortcutSettings:
                                  "and detached panels. Volume and mute control local files only.", parent)
         help_text.setWordWrap(True)
         section.addWidget(help_text)
+        from qfluentwidgets import ComboBoxSettingCard, FluentIcon
+        section.addWidget(ComboBoxSettingCard(
+            cfg.translationKeyMode, FluentIcon.LANGUAGE, f"{native.name} shortcut",
+            "Show the full translation in Original or Immersion captions.",
+            texts=["Press and hold", "Toggle", "Off"], parent=parent))
+        self.processing_card = ComboBoxSettingCard(
+            cfg.translationProcessing, FluentIcon.LANGUAGE, "Translation processing",
+            "Applies when the translation panel is hidden.",
+            texts=["Automatic", "Instant", "On demand"], parent=parent)
+        section.addWidget(self.processing_card)
+        note = CaptionLabel(
+            "Automatic uses your speed check. Instant prepares translations in advance, "
+            "which can increase CPU/GPU use and delay captions. On demand waits for the shortcut "
+            "and may take a moment. Matched subtitles are available immediately. "
+            f"Showing the {native.name} panel requests continuous translation in all three settings.", parent)
+        note.setWordWrap(True)
+        section.addWidget(note)
         self.message = CaptionLabel(parent)
         self.message.setWordWrap(True)
         self.message.hide()
@@ -74,6 +92,16 @@ class ShortcutSettings:
         reset.clicked.connect(self.reset)
         section.addWidget(reset, 0, Qt.AlignLeft)
 
+    def processing_status(self, shortcut, preload):
+        if not shortcut:
+            text = "Enable and assign the translation shortcut to use this preference."
+        elif cfg.get(cfg.translationProcessing) == "auto":
+            text = ("Hidden panel · Instant within the 9-second buffer" if preload else
+                    "Hidden panel · On demand until the speed check fits 9 seconds")
+        else:
+            text = "Applies when the translation panel is hidden."
+        self.processing_card.setContent(text)
+
     def commit(self, name):
         edit = self.editors[name]
         text = edit.keySequence().toString(PORTABLE)
@@ -94,6 +122,7 @@ class ShortcutSettings:
         self.commit(name)
 
     def reset(self):
+        cfg.set(cfg.translationKeyMode, "hold")
         cfg.set(cfg.shortcuts, {})
         for name, (_, default) in ACTIONS.items():
             self.editors[name].setKeySequence(QKeySequence(default))
@@ -104,20 +133,44 @@ class PlaybackKeys(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        self.held = None
         self.reload()
+        cfg.translationKeyMode.valueChanged.connect(self.reload)
         cfg.shortcuts.valueChanged.connect(self.reload)
         QApplication.instance().installEventFilter(self)
 
     def reload(self, *_):
         self.actions = {text: name for name, text in bindings().items() if text}
+        if cfg.get(cfg.translationKeyMode) == "off":
+            self.actions = {k:v for k,v in self.actions.items() if v != "translation"}
+        self.held = None
+        page = self.window.immersion
+        page.set_reveal(False)
+        page.translation_shortcut = "translation" in self.actions.values()
+        self.window._update_budget()
 
     def eventFilter(self, obj, event):
+        if self.held is not None and (event.type() == QEvent.ApplicationDeactivate or
+                (event.type() == QEvent.KeyRelease and event.key() == self.held and not event.isAutoRepeat())):
+            self.held = None
+            self.window.immersion.set_reveal(False)
+            return event.type() == QEvent.KeyRelease
         if event.type() != QEvent.KeyPress:
             return False
         page = self.window.immersion
         if (QApplication.activeModalWidget() or QApplication.activePopupWidget()
                 or self.window.settings_page.isVisible()):
             return False
+        chord = QKeySequence(event.keyCombination()).toString(PORTABLE)
+        action = self.actions.get(chord)
+        movie = page.workspace.movie
+        # Native video and the non-activating caption strip can receive key
+        # events while Qt still reports another widget as the focus owner.
+        if (action == "translation" and movie and page.active
+                and self.window.stackedWidget.currentWidget() is page
+                and movie.owns_shortcut_target(obj)):
+            event.accept()
+            return self.translation_press(page, event)
         focus = QApplication.focusWidget() or QApplication.activeWindow()
         if focus is None or obj is not focus:
             return False
@@ -134,8 +187,6 @@ class PlaybackKeys(QObject):
         if top not in (self.window, page.workspace.hover_controls, page.workspace.movie,
                        getattr(page.workspace.movie, "bar", None), getattr(page.workspace.movie, "caption", None)) and top not in page.workspace.panels.values():
             return False
-        chord = QKeySequence(event.keyCombination()).toString(PORTABLE)
-        action = self.actions.get(chord)
         if page.workspace.movie and not action and event.key() in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus):
             if not event.modifiers() & ~(Qt.KeypadModifier | Qt.ShiftModifier):
                 action = self.actions.get("-" if event.key() == Qt.Key_Minus else "+")
@@ -143,7 +194,16 @@ class PlaybackKeys(QObject):
             return False
         if event.isAutoRepeat() and action not in ("louder", "quieter", "larger", "smaller"):
             return True
+        if action == "translation":
+            return self.translation_press(page, event)
         return self.invoke(action)
+
+    def translation_press(self, page, event):
+        if not event.isAutoRepeat():
+            hold = cfg.get(cfg.translationKeyMode) == "hold"
+            self.held = event.key() if hold else None
+            page.set_reveal(hold or not page.reveal)
+        return True
 
     def invoke(self, action):
         page = self.window.immersion
@@ -177,7 +237,7 @@ class PlaybackKeys(QObject):
                 media.volume.setValue(media.volume.value() + (5 if action == "louder" else -5))
                 media.audio.setMuted(False)
         elif media and not media.source and action == "play":
-            page.live.start_btn.click()
+            media.toggle()
         elif media and media.source and action in ("play", "back", "forward", "sentence"):
             if action == "sentence":
                 now = media.player.position() / 1000

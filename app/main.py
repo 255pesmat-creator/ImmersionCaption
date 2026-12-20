@@ -140,4 +140,9 @@ def main() -> int:
 if __name__ == "__main__":
     import multiprocessing
     multiprocessing.freeze_support()
+    if getattr(sys, "frozen", False) and len(sys.argv) > 1:
+        from app.browser_host import dispatch
+        result = dispatch(sys.argv[1:])
+        if result is not None:
+            sys.exit(result)
     sys.exit(main())

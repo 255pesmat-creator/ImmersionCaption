@@ -1,9 +1,10 @@
 """Local, user-selected examples. No automatic learning history."""
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import sqlite3
 
-from ..paths import local_data_dir
+from .clip_bounds import extract_clips, speech_regions
+from ..paths import study_dir as local_data_dir
 
 
 @dataclass(frozen=True)
@@ -14,23 +15,52 @@ class Example:
     pcm: bytes = b""  # signed 16-bit mono at 16 kHz
     timings: tuple = ()
     origin: float | None = None
+    activity: tuple | None = None
+
+
+def timed_example(example, module=None, words=()):
+    """Prefer source timings. Estimate only on save when the source lacks them."""
+    if not example.pcm or example.timings:
+        return example
+    from .subtitle_timing import estimate
+    from .word_timing import align
+    if module is None:
+        from ..immersion.languages import resolve
+        module = resolve(example.language, example.sentence)
+    duration = len(example.pcm)/32000
+    text = example.sentence
+    if not words:
+        example = replace(example, activity=speech_regions(example.pcm))
+        words = estimate(text, example.pcm, duration, module, activity=example.activity)
+    timings = align(text, words, 0., duration, module)
+    return replace(example, timings=timings, origin=0.)
 
 
 def word_segment(example, entry):
-    if not entry or not example.pcm or example.origin is None:
-        return b""
-    hits = [(a, b, i, j) for a, b, i, j in example.timings
-            if entry.start <= i < j <= entry.end]
-    if not hits or hits[0][2] != entry.start or hits[-1][3] != entry.end:
-        return b""
-    left = max(0, round((hits[0][0] - example.origin - .035) * 16000))
-    right = min(len(example.pcm)//2, round((hits[-1][1] - example.origin + .055) * 16000))
-    return example.pcm[2*left:2*right] if 800 <= right-left <= 160000 else b""
+    return extract_clips(example, entry)[1]
+
+
+def sentence_segment(example):
+    return extract_clips(example)[0]
 
 
 def connect():
     db = sqlite3.connect(local_data_dir() / "saved.sqlite3", timeout=.25)
     db.row_factory = sqlite3.Row
+    try:
+        columns = {r["name"] for r in db.execute("PRAGMA table_info(examples)")}
+        if not {"entry_uid", "revision"} <= columns:
+            with db:
+                # Recheck under the write lock if another helper migrated first.
+                db.execute("BEGIN IMMEDIATE")
+                _migrate(db)
+    except Exception:
+        db.close()
+        raise
+    return db
+
+
+def _migrate(db):
     db.execute("""CREATE TABLE IF NOT EXISTS examples(
         id INTEGER PRIMARY KEY, language TEXT, word TEXT, lemma TEXT,
         readings TEXT, meanings TEXT, sentence TEXT, translation TEXT, pcm BLOB, word_start INTEGER,
@@ -45,12 +75,34 @@ def connect():
         db.execute("ALTER TABLE examples ADD COLUMN manual_translation INTEGER NOT NULL DEFAULT 0")
     if "word_pcm" not in columns:
         db.execute("ALTER TABLE examples ADD COLUMN word_pcm BLOB")
-    return db
+    if "entry_uid" not in columns:
+        db.execute("ALTER TABLE examples ADD COLUMN entry_uid TEXT")
+    if "revision" not in columns:
+        db.execute("ALTER TABLE examples ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+    db.execute("UPDATE examples SET entry_uid=lower(hex(randomblob(16))) WHERE entry_uid IS NULL")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS saved_identity ON examples(entry_uid)")
+    # Triggers also cover writes from an older desktop process sharing the library.
+    db.execute("""CREATE TRIGGER IF NOT EXISTS saved_insert AFTER INSERT ON examples
+        WHEN NEW.entry_uid IS NULL BEGIN
+        UPDATE examples SET entry_uid=lower(hex(randomblob(16))) WHERE id=NEW.id;
+        END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS saved_change AFTER UPDATE OF
+        language,word,lemma,readings,meanings,sentence,translation,pcm,word_start,
+        notes,manual_translation,word_pcm ON examples BEGIN
+        UPDATE examples SET revision=revision+1 WHERE id=NEW.id;
+        END""")
 
 
 def save(example, entry=None, audio=True):
+    return save_with_identity(example, entry, audio)[0]
+
+
+def save_with_identity(example, entry=None, audio=True):
     if not example.sentence.strip():
         raise ValueError("Missing sentence")
+    if audio and entry and example.pcm and not example.timings:
+        example = timed_example(example)
+    sentence, word = extract_clips(example, entry) if audio else (b"", b"")
     start = entry.start if entry and example.sentence[entry.start:entry.end] == entry.word else None
     with closing(connect()) as db, db:
         result = db.execute("""INSERT INTO examples
@@ -68,23 +120,51 @@ def save(example, entry=None, audio=True):
              entry.lemma if entry else "",
              " · ".join(v for _, v in entry.pronunciations) if entry else "",
              "\n".join(entry.meanings) if entry else "", example.sentence, example.translation,
-             example.pcm if audio else b"", start, (word_segment(example, entry) or None) if audio else None))
-        return bool(result.rowcount)
+             sentence, start, word or None))
+        identity = db.execute("""SELECT entry_uid FROM examples
+            WHERE language=? AND word=? AND sentence=?""",
+            (entry.language if entry else example.language, entry.word if entry else "",
+             example.sentence)).fetchone()
+        return bool(result.rowcount), identity[0]
 
 
 def items():
     with closing(connect()) as db:
-        return db.execute("""SELECT id,language,word,lemma,readings,meanings,sentence,
+        return db.execute("""SELECT id,entry_uid,revision,language,word,lemma,readings,meanings,sentence,
             translation,notes,manual_translation,word_start,coalesce(length(word_pcm),0) AS word_size,length(pcm) AS size,created FROM examples ORDER BY id DESC""").fetchall()
+
+
+def attach_sentence(language, word, sentence, pcm, word_pcm=b"", *, uid):
+    """Complete a pending capture without recreating removed entries or replacing audio."""
+    if not pcm or len(pcm) > 640000 or len(pcm) % 2:
+        return False
+    with closing(connect()) as db, db:
+        return bool(db.execute("""UPDATE examples SET
+            pcm=CASE WHEN length(pcm)=0 THEN ? ELSE pcm END,
+            word_pcm=coalesce(word_pcm, ?)
+            WHERE entry_uid=? AND language=? AND word=? AND sentence=?
+            AND (length(pcm)=0 OR (word_pcm IS NULL AND ?))""",
+            (pcm, word_pcm or None, uid, language, word, sentence, bool(word_pcm))).rowcount)
 
 
 def set_word_audio(row, pcm):
     if not row["word"] or len(pcm) > 320000 or len(pcm) % 2:
         raise ValueError("Select a word clip up to ten seconds.")
     with closing(connect()) as db, db:
-        if not db.execute("UPDATE examples SET word_pcm=? WHERE id=? AND word=? AND created=?",
-                          (pcm, row["id"], row["word"], row["created"])).rowcount:
+        if not db.execute("UPDATE examples SET word_pcm=? WHERE id=? AND entry_uid=? AND revision=?",
+                          (pcm, row["id"], row["entry_uid"], row["revision"])).rowcount:
             raise ValueError("The example has changed. Reopen Saved.")
+
+
+def export_audio(row, sentence, word):
+    """Validate metadata and read just the requested clips in one SQLite snapshot."""
+    with closing(connect()) as db:
+        result = db.execute("""SELECT CASE WHEN ? THEN pcm END, CASE WHEN ? THEN word_pcm END
+            FROM examples WHERE id=? AND entry_uid=? AND revision=?""",
+            (sentence, word, row["id"], row["entry_uid"], row["revision"])).fetchone()
+        if not result:
+            raise ValueError("Saved entry changed. Refresh and review it before exporting.")
+        return {"audio": result[0], "word_audio": result[1]}
 
 
 def word_clip(key):
@@ -99,17 +179,21 @@ def clip(key):
         return row[0] if row else b""
 
 
-def remove(key):
+def remove(key, *, row=None):
     with closing(connect()) as db, db:
-        db.execute("DELETE FROM examples WHERE id=?", (key,))
+        if row is None:
+            db.execute("DELETE FROM examples WHERE id=?", (key,))
+        elif not db.execute("DELETE FROM examples WHERE id=? AND entry_uid=? AND revision=?",
+                            (key, row["entry_uid"], row["revision"])).rowcount:
+            raise ValueError("Example changed. Review the refreshed entry before deleting.")
 
 
 
-def remember_translation(key, pcm, text):
+def remember_translation(key, pcm, text, *, uid=None):
     # A deleted row ID may have been reused while the model was running.
     with closing(connect()) as db, db:
         return bool(db.execute("""UPDATE examples SET translation=?
-            WHERE id=? AND pcm=? AND translation='' AND manual_translation=0""", (text, key, pcm)).rowcount)
+            WHERE id=? AND entry_uid=? AND pcm=? AND translation='' AND manual_translation=0""", (text, key, uid, pcm)).rowcount)
 
 def edit(row, values):
     """Only change the saved copy. Leave recorded speech and the pack untouched."""
@@ -128,8 +212,8 @@ def edit(row, values):
             meanings=:meanings, sentence=:sentence, notes=:notes, word_start=:start,
             translation=CASE WHEN :changed THEN :translation ELSE translation END,
             manual_translation=CASE WHEN :changed THEN 1 ELSE manual_translation END
-            WHERE id=:id AND created=:created AND sentence=:original""",
-            dict(values, start=start, changed=changed, id=row["id"], created=row["created"],
-                 original=row["sentence"]))
+            WHERE id=:id AND entry_uid=:uid AND revision=:revision""",
+            dict(values, start=start, changed=changed, id=row["id"], uid=row["entry_uid"],
+                 revision=row["revision"]))
         if not result.rowcount:
             raise ValueError("This example has changed. Reopen it and try again.")

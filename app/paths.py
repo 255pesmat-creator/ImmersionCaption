@@ -96,6 +96,16 @@ def local_data_dir() -> Path:
     return d
 
 
+def shared_library():
+    """A source checkout can explicitly join the installed desktop library."""
+    return (not os.environ.get("ALC_DATA_DIR") and not getattr(sys, "frozen", False)
+            and (app_dir() / ".shared-saved").is_file())
+
+
+def study_dir():
+    return _local_app_data() if shared_library() else local_data_dir()
+
+
 def _subdir(base: Path, name: str) -> Path:
     d = base / name
     d.mkdir(parents=True, exist_ok=True)

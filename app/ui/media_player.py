@@ -2,14 +2,15 @@
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QTimer, QSize, Qt, QUrl, Signal
-from PySide6.QtMultimedia import QAudioBufferOutput, QAudioFormat, QAudioOutput, QMediaPlayer
+from PySide6.QtCore import QLocale, QTimer, QSize, Qt, QUrl, Signal
+from PySide6.QtMultimedia import QAudioBufferOutput, QAudioFormat, QAudioOutput, QMediaPlayer, QVideoSink, QMediaMetaData
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QSizePolicy, QSlider, QToolButton, QStyle, QStyleOptionSlider
 from qfluentwidgets import FluentIcon, CaptionLabel, ProgressBar, TransparentToolButton
 
 from ..audio.media import MediaSource
-from ..config import cfg
+from ..config import cfg, native
+from ..core.subtitles import Tracks, read, sidecar
 from .playback import timestamp
 
 
@@ -85,11 +86,18 @@ class LocalPlayer(QWidget):
     failed = Signal(str)
     videoChanged = Signal(bool)
     seeked = Signal()
+    startRequested = Signal()
 
     def __init__(self, parent):
         super().__init__(parent)
         self.source = None
         self.path = None
+        self.pending_position = 0
+        self.external = ""
+        self.external_translation = ""
+        self.tracks = None
+        self.translation_reader = None
+        self.start_when_loaded = False
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
         self.player.setAudioOutput(self.audio)
@@ -181,8 +189,13 @@ class LocalPlayer(QWidget):
         if not self.slider.isSliderDown() and self.slider.sliderPosition() != self.player.position():
             self.seek(self.slider.sliderPosition())
 
-    def load(self, path):
-        self.path = Path(path)
+    def load(self, path, position=0, external="", external_translation=""):
+        self.path = Path(path).absolute()
+        self.external = external
+        self.external_translation = external_translation
+        self.pending_position = position
+        self.start_when_loaded = False
+        self.tracks = None
         self.transport.setToolTip(str(self.path))
         self.duration(0)
         self.player.setSource(QUrl.fromLocalFile(str(self.path)))
@@ -208,9 +221,83 @@ class LocalPlayer(QWidget):
         self.transport.show_percent = percent
         self.transport.adapt()
 
+    def choose_tracks(self, language):
+        from ..immersion.languages import MODULES
+        mode = cfg.get(cfg.captionSource)
+        output = cfg.get(cfg.translationSource)
+        self.tracks = None
+        language = language if language and language != "auto" else ""
+        metadata = self.player.subtitleTracks()
+        languages = [QLocale.languageToCode(m.value(QMediaMetaData.Language))
+                     if isinstance(m.value(QMediaMetaData.Language), QLocale.Language) else ""
+                     for m in metadata]
+
+        def tagged(code):
+            if not code:
+                return ()
+            lang = QLocale(code).language()
+            return sidecar(self.path, [code, QLocale.languageToCode(lang, QLocale.ISO639Part2T),
+                                       QLocale.languageToString(lang)])
+
+        def embedded(code):
+            def rank(i):
+                title = str(metadata[i].value(QMediaMetaData.Title) or "").lower()
+                return any(word in title for word in ("forced", "signs", "commentary", "songs"))
+            return min((i for i, lang in enumerate(languages) if lang == code and code),
+                       key=rank, default=-1)
+
+        source = translated = ()
+        original = target = -1
+        plain = sidecar(self.path, (), plain=True) if {mode, output} & {"auto", "external"} else ()
+        sample = " ".join(c.text for c in plain[:40])
+        native_text = bool(sample and getattr(native.provider, "matches_subtitles", lambda _: False)(sample))
+        if mode in ("auto", "external"):
+            if self.external:
+                source = read(self.external)
+            else:
+                if not language:
+                    choices = [(key, cues) for key in MODULES if key != native.code and (cues := tagged(key))]
+                    if len(choices) == 1:
+                        language, source = choices[0]
+                source = source or tagged(language)
+                if not source and plain:
+                    matches = [key for key, module in MODULES.items()
+                               if module.matches(sample, automatic=False)]
+                    if not language and len(matches) == 1 and not native_text:
+                        language = matches[0]
+                    if (language in matches or (language == native.code and native_text)
+                            or (mode == "external" and not native_text)):
+                        source = plain
+        if not source and mode in ("auto", "embedded"):
+            if not language:
+                options = set(languages) - {"", "C", "und", native.code}
+                if len(options) == 1:
+                    language = options.pop()
+            original = embedded(language)
+            if mode == "embedded" and languages in ([""], ["C"], ["und"]):
+                original = 0
+        if language != native.code:
+            if output in ("auto", "external"):
+                translated = read(self.external_translation) if self.external_translation else tagged(native.code)
+                if not translated and not self.external_translation and native_text:
+                    translated = plain
+                if source and translated == source:
+                    if self.external_translation and not self.external:
+                        source = ()
+                    else:
+                        translated = ()
+            if not translated and output in ("auto", "embedded"):
+                target = embedded(native.code)
+                if output == "embedded" and original < 0 and languages in ([""], ["C"], ["und"]):
+                    target = 0
+        tracks = Tracks(language, source, translated, original, target, fallback=output == "auto")
+        if tracks.has_source or tracks.has_translation:
+            self.tracks = tracks
+
     def begin(self):
-        self.source = MediaSource()
-        self.target = max(9, min(12, self.parentWidget().sync_seconds))
+        offset = self.pending_position or self.player.position()
+        self.source = MediaSource(offset / 1000, self.tracks)
+        self.target = 1.5 if self.source.subtitle_source else max(9, min(12, self.parentWidget().sync_seconds))
         return self.source
 
     def suspend(self):
@@ -228,6 +315,10 @@ class LocalPlayer(QWidget):
             self.controls()
 
     def discard_reader(self):
+        other, self.translation_reader = self.translation_reader, None
+        if other:
+            other.stop()
+            other.deleteLater()
         reader, self.reader = self.reader, None
         if reader:
             reader.stop()
@@ -247,6 +338,37 @@ class LocalPlayer(QWidget):
         reader.setAudioBufferOutput(tap)
         tap.audioBufferReceived.connect(lambda buf: self.samples(segment, buf))
 
+        session = segment.subtitles
+        # Seeking directly into a subtitle skips its opening packet on some containers.
+        preroll = 6 if session and (session.tracks.embedded >= 0 or session.tracks.translated_track >= 0) else 0
+        decode_from = max(0, round((segment.offset-preroll)*1000))
+
+        def attach(player, track, stream):
+            sink = QVideoSink(player)
+            player.setVideoSink(sink)
+            player.setActiveVideoTrack(-1)
+            player.setActiveSubtitleTrack(track)
+            def changed(text):
+                if segment.valid and self.reader is reader:
+                    stream.change(max(segment.offset, player.position()/1000), text)
+            sink.subtitleTextChanged.connect(changed)
+
+        if session and session.tracks.embedded >= 0 and session.tracks.translated_track >= 0:
+            other = self.translation_reader = QMediaPlayer(self)
+            other.setAudioBufferOutput(QAudioBufferOutput(fmt, other))
+            def translated(state):
+                if self.translation_reader is not other or not segment.valid:
+                    return
+                if state == QMediaPlayer.LoadedMedia:
+                    attach(other, session.tracks.translated_track, session.translated)
+                    other.setPosition(decode_from)
+                    other.play()
+                elif state == QMediaPlayer.EndOfMedia:
+                    session.translated.change(other.duration()/1000, "")
+            other.mediaStatusChanged.connect(translated)
+            other.setPlaybackRate(6.)
+            other.setSource(self.player.source())
+
         def status(state):
             if self.reader is not reader or not segment.valid:
                 return
@@ -254,9 +376,17 @@ class LocalPlayer(QWidget):
                 if not reader.hasAudio():
                     segment.ended = True
                     return
-                reader.setPosition(round(segment.offset * 1000))
+                if session and session.tracks.embedded >= 0:
+                    attach(reader, session.tracks.embedded, session.original)
+                elif session and session.tracks.translated_track >= 0:
+                    attach(reader, session.tracks.translated_track, session.translated)
+                reader.setPosition(decode_from)
                 reader.play()
             elif state == QMediaPlayer.EndOfMedia:
+                if session:
+                    session.original.change(reader.duration()/1000, "")
+                    if session.tracks.embedded < 0:
+                        session.translated.change(reader.duration()/1000, "")
                 segment.ended = True
 
         reader.mediaStatusChanged.connect(status)
@@ -274,12 +404,20 @@ class LocalPlayer(QWidget):
             self.source.stop()
             self.source = None
         self.discard_reader()
-        self.player.stop()
+        if self.path and not self.ended():
+            self.player.pause()
+        else:
+            self.player.stop()
         self.controls()
 
     def unload(self):
         self.stop()
         self.path = None
+        self.pending_position = 0
+        self.external = ""
+        self.external_translation = ""
+        self.tracks = None
+        self.start_when_loaded = False
         self.player.setSource(QUrl())
         self.hide()
 
@@ -312,13 +450,25 @@ class LocalPlayer(QWidget):
         segment = self.source.segment
         pos = self.player.position() / 1000
         reader = self.reader
+        other = self.translation_reader
+        if other:
+            lead = other.position()/1000 - segment.decoded
+            if lead > 4 and other.isPlaying():
+                other.pause()
+            elif lead < 2 and other.playbackState() == QMediaPlayer.PausedState:
+                other.play()
+        if segment.subtitles:
+            for stream, clock in ((segment.subtitles.original, reader), (segment.subtitles.translated, other or reader)):
+                if clock and stream.open and clock.position()/1000 - stream.open[0] > 12:
+                    stream.change(clock.position()/1000, "")
         if reader and not segment.ended:
             queued = segment.output.samples / 16000
             ahead = segment.decoded - pos
-            if reader.isPlaying() and (ahead >= self.target + 8 or queued > 3):
+            limit = 16 if self.source.subtitle_source else self.target + 8
+            if reader.isPlaying() and (ahead >= limit or queued > 3):
                 reader.pause()
             elif (reader.playbackState() == QMediaPlayer.PausedState
-                  and ahead < self.target + 5 and queued < 1):
+                  and ahead < limit - 3 and queued < 1):
                 reader.play()
         playable = segment.playable(pos, self.target)
         segment.caption_position = pos
@@ -338,19 +488,28 @@ class LocalPlayer(QWidget):
 
     def controls(self, *_):
         active = self.source is not None
-        self.play.setEnabled(active)
+        self.play.setEnabled(bool(self.path))
         for widget in (self.slider, self.next, self.back):
             widget.setEnabled(active and self.player.isSeekable())
-        label = "Replay" if self.ended() else "Pause" if not active or self.wanted else "Resume"
+        label = "Play" if not active else "Replay" if self.ended() else "Pause" if self.wanted else "Resume"
         self.play.setAccessibleName(label)
         self.play.setToolTip(label)
         self.play.setIcon({"Pause": FluentIcon.PAUSE_BOLD, "Replay": FluentIcon.SYNC,
-                           "Resume": FluentIcon.PLAY_SOLID}[label])
+                           "Resume": FluentIcon.PLAY_SOLID, "Play": FluentIcon.PLAY_SOLID}[label])
 
     def ended(self):
         return self.player.mediaStatus() == QMediaPlayer.EndOfMedia
 
     def status(self, status):
+        if status == QMediaPlayer.LoadedMedia and self.path:
+            if self.pending_position:
+                target, self.pending_position = self.pending_position, 0
+                if self.player.isSeekable() and target < self.player.duration():
+                    self.player.setPosition(target)
+                    self.player.pause()
+            if self.start_when_loaded:
+                self.start_when_loaded = False
+                QTimer.singleShot(0, self.startRequested.emit)
         if status == QMediaPlayer.EndOfMedia and self.source:
             self.wanted = False
             self.source.segment.caption_position = self.player.duration() / 1000
@@ -358,6 +517,10 @@ class LocalPlayer(QWidget):
         self.controls()
 
     def toggle(self):
+        if not self.source:
+            if self.path:
+                self.startRequested.emit()
+            return
         if self.ended():
             self.wanted = True
             self.seek(0)

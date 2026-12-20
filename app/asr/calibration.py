@@ -68,6 +68,16 @@ def budget(result, english):
     return delay_for(result["asr"] + (result["lookup"] or 0) + (result["english"] if english else 0))
 
 
+def prepare_translations(mode, timings):
+    """Automatic only precomputes hidden translations within the normal buffer."""
+    if mode != "auto":
+        return mode == "instant"
+    if not timings:
+        return False
+    seconds = budget(timings, True)
+    return seconds is not None and seconds <= 9
+
+
 def calibrated_cost(backend, model_id, device, force=False):
     """Cache only timings, keyed by hardware and deployed inference engine."""
     import hashlib

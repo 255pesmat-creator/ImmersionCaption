@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from PySide6.QtCore import QT_TRANSLATE_NOOP, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
@@ -167,7 +168,7 @@ class SettingsPage(QDialog):
                     fields[key] = name
                     titles[name] = module.caption_readings["title"] if key == "Captions" else key
                     categories.append(name)
-        categories.extend(("Advanced", "About"))
+        categories.extend(("Advanced", "Browser integration", "About"))
         for name in categories:
             if name in groups:
                 rail.addSpacing(6)
@@ -188,6 +189,8 @@ class SettingsPage(QDialog):
             section.setAlignment(Qt.AlignTop)
             section.setSpacing(12)
             self.sections[name] = section
+        from .browser_settings import populate
+        self.refresh_browser = populate(self.sections["Browser integration"])
         rail.addStretch()
         done = PrimaryPushButton(self.tr("Done"), self)
         done.clicked.connect(self.accept)
@@ -324,6 +327,22 @@ class SettingsPage(QDialog):
                                 "Optional driver for synchronized system audio", self)
         cable.clicked.connect(self.setup_cable)
         self.sections["Audio"].addWidget(cable)
+        self.sections["Audio"].addWidget(SwitchSettingCard(FluentIcon.HISTORY, "Resume last file",
+            "Reopen the last local file paused at the saved position", cfg.resumeMedia, self))
+        cfg.resumeMedia.valueChanged.connect(lambda enabled: None if enabled else cfg.set(cfg.lastMedia, {}))
+        self.subtitle_files = {}
+        for attr, setting, label in (("external", cfg.captionSource, "Original captions"),
+                                     ("external_translation", cfg.translationSource, f"{native.name} translation")):
+            self.sections["Audio"].addWidget(ComboBoxSettingCard(
+                setting, FluentIcon.VIDEO, label, "Applies when you start file playback",
+                texts=["Automatic", "Whisper", "Embedded subtitles", "External SRT / VTT"], parent=self))
+            card = PushSettingCard("Choose…", FluentIcon.FOLDER, label + " file",
+                                   "Choose subtitles for the current video or audio", self)
+            card.clicked.connect(lambda checked=False, key=attr: self.choose_subtitles(key))
+            self.sections["Audio"].addWidget(card)
+            self.subtitle_files[attr] = card
+        note("Audio", "Automatic looks for matching subtitle files and embedded text before using Whisper. "
+             "Use names like film.ja.srt and film.en.vtt. Word highlights are estimated for subtitles.")
         self.sections["Audio"].addWidget(study.buffer)
         study.buffer.show()
         self.sections["Audio"].addWidget(study.routing)
@@ -535,6 +554,12 @@ class SettingsPage(QDialog):
         self.study.workspace.draw()
 
     def select(self, name):
+        if name == "Browser integration":
+            self.refresh_browser()
+        if name == "Audio":
+            for attr, card in self.subtitle_files.items():
+                card.setContent(getattr(self.study.media, attr, "") or
+                                "Choose subtitles for the current video or audio")
         if name == "Pack downloads":
             self.downloads.refresh()
         elif name == "Languages":
@@ -544,6 +569,28 @@ class SettingsPage(QDialog):
         for key, (button, index) in self.tabs.items():
             button.setChecked(key == name)
         self.stack.setCurrentIndex(self.tabs[name][1])
+
+    def choose_subtitles(self, attr):
+        from ..core.subtitles import read
+        from PySide6.QtWidgets import QMessageBox
+        if not self.study.file_selected or self.parent().controller.is_running:
+            QMessageBox.information(self, "File captions", "Open a media file and stop playback first.")
+            return
+        media = self.study.media
+        original = attr == "external"
+        file, _ = QFileDialog.getOpenFileName(self, "Original captions" if original else native.name + " translation", str(media.path.parent),
+                                               "Text subtitles (*.srt *.vtt)")
+        if file:
+            if not read(file):
+                QMessageBox.warning(self, "File captions", "No readable cues. Use UTF-8 or UTF-16 SRT or VTT up to 4 MB.")
+                return
+            other = media.external_translation if original else media.external
+            if other and Path(other) == Path(file):
+                QMessageBox.warning(self, "File captions", "Choose a different file for each language.")
+                return
+            setattr(media, attr, file)
+            cfg.set(cfg.captionSource if original else cfg.translationSource, "external")
+            self.subtitle_files[attr].setContent(file)
 
     def setup_cable(self):
         if self.parent().controller.is_running:

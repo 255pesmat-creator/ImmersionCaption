@@ -63,6 +63,7 @@ class QuickToggles(QWidget):
         layout.setContentsMargins(0, 3, 0, 0)
         layout.setSpacing(4)
         self.readings = {}
+        self.variants = {}
         for code, module in MODULES.items():
             schema = getattr(module, "caption_readings", None)
             if not schema or "enabled" not in schema:
@@ -73,6 +74,13 @@ class QuickToggles(QWidget):
                 cfg.annotations, {**cfg.get(cfg.annotations), f"{k}.enabled": on}))
             self.readings[code] = button
             layout.addWidget(button)
+            variant = getattr(module, "caption_variant", None)
+            if variant:
+                toggle = FeatureButton(self, variant.glyph, variant.title, variant.tip)
+                toggle.clicked.connect(lambda on, k=code: cfg.set(
+                    cfg.annotations, {**cfg.get(cfg.annotations), f"{k}.variant": on}))
+                self.variants[code] = toggle
+                layout.addWidget(toggle)
         cfg.annotations.valueChanged.connect(self.sync_readings)
         self.sync_readings()
         self.dictionary = FeatureButton(self, FluentIcon.DICTIONARY, "Popup dictionary",
@@ -107,10 +115,14 @@ class QuickToggles(QWidget):
         self.summary_host.setToolTip(self.summary.toolTip())
 
     def sync_readings(self, *_):
+        for code, button in self.variants.items():
+            button.setChecked(options(MODULES[code])["variant"])
         for code, button in self.readings.items():
             button.setChecked(options(MODULES[code])["enabled"])
 
     def set_profile(self, profile):
+        for code, button in self.variants.items():
+            button.setVisible(profile in ("auto", code))
         for code, button in self.readings.items():
             button.setVisible(profile in ("auto", code))
         self.dictionary.setVisible(any(hasattr(module, "lookup") and profile in ("auto", code)

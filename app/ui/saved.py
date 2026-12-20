@@ -74,6 +74,7 @@ def bind_lines(browser, page, first, count):
         source.example = saved.Example(str(source), source.language or page.profile,
                                        page.translations.get(key, ""), page.clips.get(key, b""),
                                        page.timings.get(key, ()), page.live.captions.spans.get(key, (None,))[0])
+        source.subtitle_context = getattr(page, "subtitle_context", {}).get(key)
         browser.examples.append(source.example)
         if getattr(line, "source", ""):
             # The displayed study line may also be in the rendering cache.
@@ -177,6 +178,8 @@ class ExampleEditor(QDialog):
 class SavedPage(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
+        self.watch = QTimer(self, interval=1500)
+        self.watch.timeout.connect(self.check_saved)
         self.study = parent.immersion
         self.controller = parent.controller
         self.translating = False
@@ -220,6 +223,10 @@ class SavedPage(QWidget):
         self.kind = ComboBox(self)
         self.kind.addItems(["All examples", "Words", "Sentences"])
         bar.addWidget(self.kind)
+        self.refresh_button = PushButton("Refresh", self)
+        self.refresh_button.setToolTip("Reload saved examples and audio from the shared library")
+        self.refresh_button.clicked.connect(self.reload)
+        bar.addWidget(self.refresh_button)
         self.listing = QListWidget(self)
         self.listing.setSelectionMode(QListWidget.ExtendedSelection)
         self.listing.setToolTip("Shift-click for a range · Ctrl-click to toggle individual cards · Ctrl+A for all visible")
@@ -263,18 +270,31 @@ class SavedPage(QWidget):
             self.pages.setCurrentWidget(self.examples)
             self.delay.start()
 
+    def check_saved(self):
+        try:
+            stamp = (saved.local_data_dir() / "saved.sqlite3").stat().st_mtime_ns
+        except OSError:
+            return
+        if stamp != self.saved_stamp and not self.translating and not self.sink:
+            self.reload()
+
     def showEvent(self, event):
         super().showEvent(event)
         self.reload()
+        self.watch.start()
 
     def hideEvent(self, event):
+        self.watch.stop()
         self.delay.stop()
         self.stop()
         super().hideEvent(event)
 
     def reload(self):
+        self.anki.refresh()
+        self.saved_stamp = None
         try:
             self.rows = [dict(row) for row in saved.items()]
+            self.saved_stamp = (saved.local_data_dir() / "saved.sqlite3").stat().st_mtime_ns
         except (OSError, sqlite3.Error):
             self.rows = []
             self.filter()
@@ -339,7 +359,7 @@ class SavedPage(QWidget):
                 return ""
             audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
             result = native.translate(backend, audio, language).strip()
-            if result and saved.remember_translation(row["id"], pcm, result):
+            if result and saved.remember_translation(row["id"], pcm, result, uid=row["entry_uid"]):
                 return result
             return ""
 
@@ -347,9 +367,10 @@ class SavedPage(QWidget):
             self.translating = False
             if result:
                 for item in self.rows:
-                    if not item["manual_translation"] and item["id"] == row["id"] and item["sentence"] == row["sentence"]:
+                    if not item["manual_translation"] and item["entry_uid"] == row["entry_uid"] and item["sentence"] == row["sentence"]:
                         item["translation"] = result
-            if self.current and self.current["id"] == row["id"]:
+                        item["revision"] += 1
+            if self.current and self.current["entry_uid"] == row["entry_uid"]:
                 note = "" if result else "<p>Translation unavailable. Reselect to retry.</p>"
                 self.examples.show_entry(self.current, note)
             elif self.isVisible():
@@ -453,7 +474,9 @@ class SavedPage(QWidget):
         if row and QMessageBox.question(self, "Delete example", "Delete this example and its saved audio?",
                                         QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
             try:
-                saved.remove(row["id"])
+                saved.remove(row["id"], row=row)
+            except ValueError as exc:
+                QMessageBox.warning(self, "Saved", str(exc))
             except (OSError, sqlite3.Error):
                 QMessageBox.warning(self, "Saved", "Could not delete this example.")
             self.reload()

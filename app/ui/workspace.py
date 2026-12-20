@@ -274,8 +274,8 @@ class LookupBrowser(QTextBrowser):
             shift += extras.get(i, 0)
             if index >= len(line):
                 break
-            offset = source_target(line, index)[1]
-            if start <= offset < end:
+            _, offset, pick = source_target(line, index)
+            if start <= offset < end or (pick and pick.token.start < end and pick.token.end > start):
                 if first is None:
                     first = units
                 last = units + (2 if ord(char) > 65535 else 1)
@@ -749,6 +749,12 @@ class Workspace(QWidget):
             self.checks[key] = check = CheckBox(title, contents)
             check.toggled.connect(lambda on, k=key: self.toggle(k, on))
             form.addWidget(check)
+            if key == "english":
+                check.setToolTip(page.english.toolTip())
+                self.translation_cost = cost = CaptionLabel("Continuous translation may increase CPU/GPU use and slow captions.", contents)
+                cost.setWordWrap(True)
+                cost.setVisible(check.isChecked())
+                form.addWidget(cost)
         form.addWidget(QLabel("<b>Playback modules</b>"))
         for key in ("video", "transport"):
             check = self.checks[key] = CheckBox(MEDIA[key], contents)
@@ -950,6 +956,8 @@ class Workspace(QWidget):
                 enabled = key in self.media_keys
             with QSignalBlocker(self.checks[key]):
                 self.checks[key].setChecked(enabled)
+            if key == "english":
+                self.translation_cost.setVisible(enabled)
             if key == "timeline":
                 enabled = enabled and self.page.playback.timeline is not None
             elif key in MEDIA:
@@ -1308,9 +1316,15 @@ class Workspace(QWidget):
                 panel.text.lines = lines if key != "english" or fallback else ()
                 bind_lines(panel.text, page, getattr(page.display, "latest", 0) - len(finals) + 1, len(finals))
                 parts = []
+                reveal = page.reveal and key in ("original", "mixed")
                 for i, line in enumerate(lines):
+                    translation = (page.translations.get(page.display.latest - len(finals) + 1 + i)
+                                   if reveal and i < len(finals) else None)
+                    if translation:
+                        line = translation
+                        panel.text.lines[i] = ""
                     if key != "english":
-                        rows.append(self.annotations.spans(line, key))
+                        rows.append(() if translation else self.annotations.spans(line, key))
                     age = len(lines)-1-i
                     px = max(12, int(size * (1, .79, .68)[min(age, 2)]))
                     color = page.live.view.final_color.name() if not age else self.dim
@@ -1374,6 +1388,8 @@ class Workspace(QWidget):
                 pos = line.caption_position - getattr(line, "output_latency", 0.)
                 latest = getattr(page.display, "latest", 0)
                 for row in reversed(range(len(browser.lines))):
+                    if not browser.lines[row]:
+                        continue
                     number = latest - len(browser.lines) + row + 1
                     target = next(((row, a, b) for t, u, a, b in page.timings.get(number, ())
                                    if t <= pos < u), None)
@@ -1381,5 +1397,5 @@ class Workspace(QWidget):
                         break
             browser.mark_spoken(target)
             if self.movie and self.movie.key == key:
-                self.movie.caption.text.mark_spoken((0, *target[1:]) if target and target[0] == len(browser.lines)-1 else None)
+                self.movie.caption.text.mark_spoken((0, *target[1:]) if self.movie.caption.text.lines and target and target[0] == len(browser.lines)-1 else None)
 

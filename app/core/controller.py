@@ -51,6 +51,7 @@ class AsrWorker(QThread):
     playbackStarted = Signal(object)
     scheduled = Signal(object, float, object, object)
     finalContext = Signal(object)
+    translationReady = Signal(object, str)
     studyAudio = Signal(object, object, str, str)
     partial = Signal(str, str)  # full text, stable prefix
     final = Signal(str, float, float)  # text, start, end (seconds since session start)
@@ -115,7 +116,45 @@ class AsrWorker(QThread):
             if self.running:
                 self._step()
 
+    def _subtitle_step(self):
+        from ..asr.streaming import CaptionEvent
+        segment = self.capture.segment
+        self.segment = segment
+        audio, _ = segment.output.pop_all(timeout=.08)
+        complete = segment.ended and not segment.output.samples
+        if not segment.valid or segment.flushed or (not audio.size and not complete):
+            return
+        session = segment.subtitles
+        for cue, translation, clip in session.feed(audio, complete):
+            if not segment.valid:
+                return
+            ev = CaptionEvent("final", cue.text, start=cue.start, end=cue.end,
+                              language=session.tracks.language, clip=clip)
+            if self.word_timing:
+                from .subtitle_timing import estimate
+                try:
+                    ev.words = estimate(cue.text, clip, len(clip)/32000,
+                                        resolve(self.language or ev.language, cue.text))
+                except Exception:
+                    log.exception("Subtitle timing unavailable, using cue duration")
+                    ev.words = ((0., cue.end-cue.start, cue.text),)
+            if (not translation and not session.tracks.has_translation and self.study_english and
+                    self.backend and clip and native.supports(self.model)):
+                ev.audio = np.frombuffer(clip, dtype="<i2").astype(np.float32)/32767
+            phrase = self._finish_phrase(ev)
+            ev.audio = None
+            if translation:
+                AsrWorker._matched_translation(phrase, session, translation)
+            elif native.same_language(ev.language):
+                phrase["text"] = cue.text
+            self.mediaCaption.emit(segment, ev, phrase)
+        segment.flushed = complete
+        self.mediaProgress.emit(segment, session.until, session.ready(), complete)
+
     def _step(self) -> None:
+        if isinstance(self.capture, MediaSource) and self.capture.subtitle_source:
+            self._subtitle_step()
+            return
         assert self.transcriber is not None
         if isinstance(self.capture, BufferedCapture):
             try:
@@ -169,11 +208,25 @@ class AsrWorker(QThread):
                 lv = [(s.label, s.kind, db, s.state.value) for s, db in self.capture.levels()]
             self.levels.emit(lv)
 
+    @staticmethod
+    def _matched_translation(phrase, session, translation):
+        phrase["text"] = translation
+        normalize = getattr(native.provider, "subtitle_context", None)
+        phrase["subtitle_context"] = normalize(session.context) if normalize else session.context
+
     def _emit_events(self, events) -> None:
         for ev in events:
             if isinstance(self.capture, MediaSource) and ev.kind in ("partial", "final"):
                 if self.segment.valid and ev.kind == "final" and ev.text:
+                    session = self.segment.subtitles
+                    translation = ""
+                    if session and session.tracks.has_translation:
+                        translation = session.match(ev.start, ev.end)
+                        if translation or not session.tracks.fallback:
+                            ev.audio = None
                     phrase = self._finish_phrase(ev)
+                    if translation:
+                        AsrWorker._matched_translation(phrase, session, translation)
                     ev.audio = None
                     self.mediaCaption.emit(self.segment, ev, phrase)
                 continue
@@ -385,7 +438,7 @@ class AsrWorker(QThread):
         self.language = language
         self.chinese_output = chinese_output
         self.translate = translate
-        if self.backend is None:
+        if self.backend is None and not (isinstance(route, MediaSource) and route.subtitle_source):
             self.error.emit("no_model", "")
             return
         self._start()
@@ -407,7 +460,11 @@ class AsrWorker(QThread):
             self.transcriber.pos = round(self.segment.offset * 16000)
 
     def _start(self) -> None:
-        self._reset_transcriber()
+        if isinstance(self.capture, MediaSource) and self.capture.subtitle_source:
+            self.segment = self.capture.segment
+            self.transcriber = None
+        else:
+            self._reset_transcriber()
         try:
             self.capture.start(self.selection)
         except Exception as exc:  # noqa: BLE001
@@ -441,6 +498,17 @@ class AsrWorker(QThread):
             self.backend.word_timestamps = enabled and (
                 isinstance(self.capture, MediaSource) or
                 isinstance(self.capture, BufferedCapture) and self.capture.route.synchronized)
+
+    def _cmd_translate_clip(self, ticket):
+        """Share the loaded backend and serialize with transcription and model changes."""
+        result = ""
+        try:
+            if self.backend and native.supports(self.model):
+                audio = np.frombuffer(ticket["clip"], dtype="<i2").astype(np.float32) / 32767
+                result = native.translate(self.backend, audio, ticket["language"]) or ""
+        except Exception:
+            log.exception("Requested caption translation failed")
+        self.translationReady.emit(ticket, result)
 
     def _cmd_study(self, english: bool) -> None:
         self.study_english = english

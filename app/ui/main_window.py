@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 import sys
 
 from PySide6.QtCore import QByteArray, QEvent, QProcess, QSize, Qt, QTimer, QUrl
@@ -145,6 +146,8 @@ class MainWindow(FluentWindow):
         c = self.controller
         c.partial.connect(self.captions.set_partial)
         c.worker.studyAudio.connect(self.immersion.translate_audio)
+        self.immersion.translationRequested.connect(lambda ticket: c.worker.post("translate_clip", ticket=ticket))
+        c.worker.translationReady.connect(self.immersion.receive_translation)
         c.stagePhrase.connect(self.immersion.stage_phrase)
         c.prepareEnglish.connect(self.immersion.prepare_english)
         c.presentEnglish.connect(self.immersion.present_english)
@@ -168,6 +171,8 @@ class MainWindow(FluentWindow):
         self.splash.finish()
         if cfg.get(cfg.rememberWindow) and cfg.get(cfg.lastStudy):
             self.switchTo(self.immersion)
+        if not auto_start and cfg.get(cfg.resumeMedia):
+            self.restore_media()
         QTimer.singleShot(0, self._load_initial_model)
         if cfg.get(cfg.setupDone) and not auto_start and cfg.get(cfg.updateChecks):
             QTimer.singleShot(5000, self._daily_check)
@@ -224,6 +229,7 @@ class MainWindow(FluentWindow):
         self.recap = Recap(self)
         from .shortcuts import PlaybackKeys
         self.playback_keys = PlaybackKeys(self)
+        cfg.translationProcessing.valueChanged.connect(self._update_budget)
         self.navigationInterface.addItem("packDownloads", FluentIcon.DOWNLOAD, self.tr("Pack downloads"),
                                          onClick=lambda: self.settings_page.present("Pack downloads"),
                                          selectable=False, position=NavigationItemPosition.BOTTOM)
@@ -412,7 +418,7 @@ class MainWindow(FluentWindow):
         last one used) if it's downloaded."""
         if self._forget_removed_default():
             self.settings_page.refresh_models()
-        if not self._study_models:
+        if not self._study_models or (self.immersion.file_selected and not self._auto_start):
             self._show_choice()
             if self._auto_start:
                 self._auto_start = False
@@ -520,12 +526,18 @@ class MainWindow(FluentWindow):
         self._force_test = False
 
     def _update_budget(self, *_):
+        from ..asr.calibration import prepare_translations
+        page = self.immersion
+        page.preload_translation = page.translation_shortcut and prepare_translations(
+            cfg.get(cfg.translationProcessing), self._timings)
+        self.settings_page.shortcut_settings.processing_status(page.translation_shortcut, page.preload_translation)
+        page.englishChanged.emit(page.active and page.wants_translation and page.supported)
         if self.controller.is_running:
             return
         if self._timings is None:
             self.immersion.set_calibration(9, self.tr("Speed unverified. ") if self._speed_failed else "")
             return
-        seconds = budget(self._timings, self.immersion.english.isChecked())
+        seconds = budget(self._timings, self.immersion.wants_translation)
         warning = ""
         if seconds is None:
             warning = self.tr(f"{native.name} test failed. Try another model. ")
@@ -549,7 +561,7 @@ class MainWindow(FluentWindow):
                 "You can still use live captions. Run setup again to retry."), self)
         else:
             english = budget(result, True)
-            required = budget(result, self.immersion.english.isChecked())
+            required = budget(result, self.immersion.wants_translation)
             if (required is None or required > 12) and self._loading_study and cfg.get(cfg.automaticModel):
                 candidates = [get_model(m) for m in alternatives(mid)]
                 smaller = next((m for m in candidates if m and is_downloaded(m)), None)
@@ -667,6 +679,7 @@ class MainWindow(FluentWindow):
                 self.start_captioning()
         elif state in (MODEL_FAILED, MODEL_NONE):
             self._testing = self._timings = None
+            self._update_budget()
             self.models_page.set_current_model(None)
             self.live.set_device(self.tr("No model loaded"))
             self._auto_start = False  # (it waited for this model)
@@ -776,7 +789,50 @@ class MainWindow(FluentWindow):
         if path:
             self.load_media(path)
 
-    def load_media(self, path):
+    def remember_media(self):
+        media = self.immersion.media
+        if media is None or not media.path or not cfg.get(cfg.resumeMedia):
+            return
+        try:
+            info = media.path.stat()
+        except OSError:
+            return
+        position = 0 if media.ended() else media.pending_position or media.player.position()
+        cfg.set(cfg.lastMedia, dict(path=str(media.path.absolute()), position=position,
+                                    size=info.st_size, modified=info.st_mtime_ns, external=media.external,
+                                    translation=getattr(media, "external_translation", "")))
+
+    def restore_media(self):
+        data = cfg.get(cfg.lastMedia)
+        if not data:
+            return
+        try:
+            path = Path(data["path"])
+            if not path.is_absolute() or not path.is_file():
+                raise ValueError
+            info = path.stat()
+            if (info.st_size, info.st_mtime_ns) != (data["size"], data["modified"]):
+                raise ValueError
+            position = max(0, min(2**53, int(data["position"])))
+            translation = data.get("translation", "")
+            if not isinstance(translation, str) or not translation or not Path(translation).is_file():
+                translation = ""
+            external = data.get("external", "")
+            if not isinstance(external, str) or not external or not Path(external).is_file():
+                external = ""
+        except (KeyError, ValueError, TypeError, OSError, OverflowError):
+            cfg.set(cfg.lastMedia, {})
+            return
+        self.load_media(path, position, external, translation)
+
+    def play_media(self):
+        if not self.immersion.file_selected or self.controller.is_running or self.immersion.media.source:
+            return
+        if not self.immersion.active:
+            self.switchTo(self.immersion)
+        self.start_captioning()
+
+    def load_media(self, path, position=0, external="", translation=""):
         study = self.immersion
         if self.controller.is_running:
             return
@@ -786,21 +842,23 @@ class MainWindow(FluentWindow):
             study.workspace.attach_player(study.media)
             study.media.failed.connect(self.media_error, Qt.QueuedConnection)
             study.media.seeked.connect(self.captions.clear)
+            study.media.startRequested.connect(self.play_media)
         self._auto_start_file = False
         self.summary_service.reset()
-        study.media.load(path)
+        study.media.load(path, position, external, translation)
         study.open_file.setText("Close file")
         study.open_file.setToolTip("Stop playback and return to system audio")
         study.workspace.reconcile()
         study.refresh()
 
     def close_media(self):
+        cfg.set(cfg.lastMedia, {})
         self.summary_service.reset()
         if self.immersion.media.source:
             self.controller.stop()
         self.immersion.media.unload()
         self.immersion.open_file.setText("Open file…")
-        self.immersion.open_file.setToolTip("Choose a local audio or video file, then press Start")
+        self.immersion.open_file.setToolTip("Choose a local audio or video file, then press Play or Start")
         self.immersion.workspace.reconcile()
         if self._auto_start_file:
             self._auto_start = False
@@ -817,27 +875,52 @@ class MainWindow(FluentWindow):
             self._auto_start_file = True
         if self.immersion.file_selected and not self.immersion.active and self._auto_start_file:
             self.switchTo(self.immersion)
-        if self._testing:
+        media = self.immersion.media if self.immersion.active and self.immersion.file_selected else None
+        direct = False
+        if media:
+            from PySide6.QtMultimedia import QMediaPlayer
+            if media.player.mediaStatus() == QMediaPlayer.LoadingMedia:
+                media.start_when_loaded = True
+                return
+            media.choose_tracks(self.live.selected_language())
+            missing_source = (cfg.get(cfg.captionSource) in ("embedded", "external")
+                              and not (media.tracks and media.tracks.has_source))
+            missing_translation = (cfg.get(cfg.translationSource) in ("embedded", "external")
+                                   and self.immersion.english.isChecked()
+                                   and self.live.selected_language() != native.code
+                                   and not (media.tracks and media.tracks.has_translation))
+            if missing_source or missing_translation:
+                role = "original captions" if missing_source else f"{native.name} translation"
+                show_infobar("warning", "No matching subtitles", f"Check {role} in Settings → Audio.", self)
+                self._auto_start_file = False
+                return
+            if media.tracks and media.tracks.has_source:
+                translate = ((self.immersion.english.isChecked() or self.immersion.translation_shortcut)
+                             and not media.tracks.has_translation
+                             and media.tracks.language != native.code)
+                selected = get_model(self._choice() or "")
+                direct = not (translate and native.supports(selected) and is_downloaded(selected))
+        if self._testing and not direct:
             self._auto_start = True
             show_infobar("info", self.tr("Checking speed"), self.tr("Playback will start after calibration."), self)
             return
         c = self.controller
         choice = self._choice()
-        if c.model_state == MODEL_LOADING:
+        if not direct and c.model_state == MODEL_LOADING:
             self._auto_start = True
             return
-        if c.model_state != MODEL_READY or choice != c.model_id:
+        if not direct and (c.model_state != MODEL_READY or choice != c.model_id):
             info = get_model(choice or "")
             if info is None and load_catalog():  # no model selected
                 show_infobar("info", self.tr("Select a model first"),
-                             self.tr("Pick one in the Model dropdown, then press Start."), self)
+                             self.tr("Pick one in the Model dropdown, then press Play or Start."), self)
                 return
             if info is None:  # the list is empty
                 self.switchTo(self.models_page)
                 return
             if not is_downloaded(info):
                 # First run: show where to download the selected model instead of failing.
-                self.offer_download(info, self.tr("Download it here, then press Start."))
+                self.offer_download(info, self.tr("Download it here, then press Play or Start."))
                 return
             # Selected but not loaded (its loading failed before): load it, then start.
             self._auto_start = True
@@ -859,6 +942,9 @@ class MainWindow(FluentWindow):
         lang = self.live.selected_language()
         self.captions.clear()
         if file_mode:
+            if media.tracks:
+                self.immersion.activate(True, media.tracks.has_translation or media.tracks.language == native.code
+                                        or native.supports(get_model(c.model_id or "")))
             label = self.immersion.media.path.name
             self.immersion.open_file.setEnabled(False)
         else:
@@ -1085,6 +1171,7 @@ class MainWindow(FluentWindow):
         if cfg.get(cfg.rememberWindow):
             cfg.set(cfg.mainGeometry, bytes((self._expanded_geometry or self.saveGeometry()).toBase64()).decode("ascii"))
         if self.immersion.media:
+            self.remember_media()
             self.immersion.media.unload()
         self.immersion.workspace.shutdown()
         self.overlay.save_geometry()

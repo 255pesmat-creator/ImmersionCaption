@@ -31,3 +31,9 @@ app/i18n/*.ts.bak
 
 # Locally saved examples and speech clips
 /saved.sqlite3*
+
+# Shared per-profile word assistance
+/word-preferences.sqlite3*
+/.shared-saved
+
+/browser-version.txt

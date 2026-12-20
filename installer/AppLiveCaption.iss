@@ -48,6 +48,7 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 
 [Tasks]
+Name: "browser"; Description: "Register the optional YouTube helper for Brave (load the extension in Settings)"; GroupDescription: "Browser integration"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
@@ -65,7 +66,12 @@ Source: "AppLiveCaption.installed"; DestName: "ImmersionCaption.installed"; Dest
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
+[UninstallRun]
+Filename: "{app}\{#AppExe}"; Parameters: "--unregister-browser"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "RemoveBrowserHost"
+
 [Run]
+Filename: "{app}\{#AppExe}"; Parameters: "--register-browser"; Tasks: browser; Flags: runhidden waituntilterminated
+Filename: "{app}\{#AppExe}"; Parameters: "--unregister-browser"; Tasks: not browser; Flags: runhidden waituntilterminated
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Messages]

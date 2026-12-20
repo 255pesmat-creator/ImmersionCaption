@@ -161,8 +161,12 @@ class Release:
             progress(100)
 
     def available_folder(self):
-        if self.folder.is_dir():
-            return self.folder
+        try:
+            if self.folder.is_dir():
+                return self.folder
+        except PermissionError:
+            if not self.component or not (app_dir() / self.prefix).is_dir():
+                raise
         return app_dir() / self.prefix
 
     def pending(self):

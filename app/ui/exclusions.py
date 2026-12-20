@@ -60,7 +60,7 @@ class ExclusionChecks(QWidget):
                     other.setChecked(False)
             mask = (int(self.translation.isChecked()) | 2 * int(self.reading.isChecked())
                     | 4 * int(self.prefer.isChecked()))
-            self.page.set_exclusion(self.code, self.key, mask)
+            self.page.set_exclusion(self.code, self.key, mask, 2 if self.sender() is self.reading else 5)
 
 
 class WordPopup(QFrame):

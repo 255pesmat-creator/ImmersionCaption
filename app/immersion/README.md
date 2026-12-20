@@ -67,6 +67,18 @@ Definition. A module providing annotated_words(text, script) returns
 (start, end, label, keys) records. Any matching reading exclusion suppresses
 the span. Language-specific normalization belongs in the pack. The host
 stores only explicit flags in Immersion.WordExclusions, grouped by pack code
-and word key (1 inline hints, 2 readings, 3 both). Removing both removes the
+and word key (1 hide inline hints, 2 hide readings, 4 prefer inline hints).
+Flags 1 and 4 are mutually exclusive. Packs with supports_priority = True
+accept a preferred keyword argument on render containing eligible word keys.
+The pack controls ranking and spacing. Clearing all flags removes the
 record. The controls disappear when a provider is absent. Exclusions do not
 modify source text, sentence translations or dictionary lookup.
+
+## Optional contextual lookup
+
+A pack can implement lookup_context(text, offset, pick, translation). The host
+passes the translation already attached to the same example, or an empty
+string. This hook runs in the lookup worker and must not request a translation.
+Return a Definition with context_gloss set only when supported by the sentence.
+Keep all dictionary meanings for the expanded view. Packs without this hook
+continue using lookup(text, offset, pick).

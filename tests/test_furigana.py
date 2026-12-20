@@ -31,6 +31,23 @@ class CaptionReadingTests(unittest.TestCase):
         self.assertEqual(ja.annotate("東京", "Katakana"), ((0, 2, "トウキョウ"),))
         self.assertEqual(ja.annotate("東京", "Rōmaji"), ((0, 2, "toukyou"),))
 
+    def test_kana_display(self):
+        variant = MODULES["ja"].caption_variant
+        text = "今日はコーヒーを飲む。"
+        out = text
+        for a, b, label in reversed(variant.spans(text)):
+            out = out[:a] + label + out[b:]
+        self.assertEqual(out, "今日 wa koohii o 飲mu。")
+        self.assertEqual(variant.spans("ABC 123!"), ())
+        self.assertEqual(variant.spans("チケット")[0][2], "chiketto")
+        from browser_overlay.model import Captions
+        model = Captions([dict(text=text, start=0, end=2000, track=0)])
+        tokens = model.render(0, 0)["tokens"]
+        self.assertEqual("".join(x for t in tokens for x,_ in t["parts"]), text)
+        self.assertEqual("".join(x for t in tokens for x,_ in t.get("alternate", t["parts"])), out)
+        self.assertEqual(tokens[0]["alternate"], [["今日", "kyou"]])
+        self.assertEqual(model.definition(0, 0, 3).word, "コーヒー")
+
     def test_pack_controls(self):
         with tempfile.TemporaryDirectory() as folder:
             for phase in ("first", "absent", "restored"):
@@ -130,7 +147,7 @@ try:
         assert vocab.currentText() == 'Skip common words'
         d.present('Captions')
         c = d.annotation_controls['ja']
-        assert len(c) == 5 and all(widget.isVisible() for widget in c.values())
+        assert len(c) == 6 and all(widget.isVisible() for widget in c.values())
         if phase == 'first':
             assert c['enabled'].isChecked()
             c['script'].setCurrentText('Katakana')
@@ -167,6 +184,25 @@ try:
         assert original.readings.offsets and mixed.readings.offsets
         c['enabled'].click()
         assert mixed.toPlainText() == sentence and not original.readings.offsets
+        roman = p.quick.variants["ja"]
+        assert not roman.isChecked()
+        roman.click()
+        assert c["variant"].isChecked() and words.quick.variants["ja"].isChecked()
+        for _ in range(150):
+            if mixed.readings.offsets and original.readings.offsets: break
+            QTest.qWait(20)
+        assert mixed.readings.offsets and original.readings.offsets
+        from app.ui.annotations import LABEL, SCALE
+        cursor = mixed.textCursor()
+        cursor.setPosition(3)
+        assert cursor.charFormat().property(LABEL).strip() == "wa"
+        assert cursor.charFormat().property(SCALE) == 0
+        mixed.selectAll()
+        assert mixed.createMimeDataFromSelection().text() == sentence
+        mixed.setTextCursor(cursor)
+        roman.click()
+        assert not c["variant"].isChecked()
+        assert mixed.toPlainText() == sentence
         quick = p.quick
         assert not quick.readings['ja'].isChecked()
         quick.readings['ja'].click()

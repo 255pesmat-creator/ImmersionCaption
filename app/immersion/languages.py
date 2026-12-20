@@ -31,12 +31,24 @@ def discover():
                 raise ValueError("Incompatible pack")
             packs.__path__.insert(0, str(manifest.parent.parent))
             try:
-                module = importlib.import_module(f"{packs.__name__}.{code}").module
+                package = importlib.import_module(f"{packs.__name__}.{code}")
+                module = package.module
             finally:
                 packs.__path__.pop(0)
             if module.code != code or not all(callable(getattr(module, k, None))
                                               for k in ("matches", "lookup", "analyze", "render", "carry")):
                 raise ValueError("Incomplete language API")
+            # A bundled pack feature can also serve earlier downloaded packs.
+            from app.paths import resource_dir
+            for folder in (manifest.parent, Path(packs.__path__[0]) / code,
+                           resource_dir() / "pack_features" / code):
+                if (folder / "caption_variant.py").is_file():
+                    if str(folder) not in package.__path__:
+                        package.__path__.append(str(folder))
+                    module.caption_variant = importlib.import_module(package.__name__ + ".caption_variant")
+                    module.caption_readings = {**module.caption_readings,
+                                               "variant": (module.caption_variant.title, False)}
+                    break
             modules[code] = module
         except Exception:
             logging.getLogger(__name__).exception("Skipping language pack %s", manifest)
@@ -64,6 +76,8 @@ def lookup_word(module, text, offset, pick=None, *, translation=None):
     lookup = getattr(module, "lookup_context", None)
     if lookup is None:
         return module.lookup(text, offset, pick)
+    if translation is None:
+        translation = getattr(text, "subtitle_context", None)
     if translation is None:
         translation = getattr(getattr(text, "example", None), "translation", "")
     return lookup(text, offset, pick, translation or "")

@@ -179,10 +179,10 @@ class Lexicon:
             return token
         return None
 
-    def analyze(self, text):
+    def analyze(self, text, tokens=None):
         if self.db is None:
             return []
-        tokens = segment(text)
+        tokens = segment(text) if tokens is None else tokens
         result = []
         i = 0
         while i < len(tokens):
