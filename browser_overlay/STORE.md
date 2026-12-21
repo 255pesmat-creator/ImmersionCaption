@@ -1,6 +1,6 @@
 # ImmersionCaption 0.17.7 · Chrome Web Store submission guide
 
-**Status · unpublished Web Store draft.** The uploaded extension is 0.17.7. The 0.17.8 Windows companion accepts its assigned ID and the separate unpacked ID. Keep it out of review until the assigned store ID works with the published companion, the privacy policy is public and the content permissions below have been resolved.
+**Status · submitted for review.** The submitted extension is 0.17.7. The 0.17.8 Windows companion accepts the assigned store ID and the separate unpacked ID. The following notes document the submission process. For installation, see [the browser guide](BRAVE.md#enable-the-youtube-extension).
 
 ## Suggested listing
 

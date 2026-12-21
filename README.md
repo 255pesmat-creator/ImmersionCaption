@@ -10,7 +10,7 @@ Practice Japanese with English help while watching a video, listening to a podca
 
 Choose **Download for Windows** for a normal installation. Choose **Portable ZIP** to try it in a separate writable folder. Both include Python and are unsigned. GitHub’s green Code button downloads the developer source.
 
-**Optional browser integration** · The Windows companion supports the unpacked extension and the reserved Web Store ID. Until Google makes the listing available, follow the [unpacked setup guide](browser_overlay/BRAVE.md). Use one edition per browser profile. [Extension privacy policy](https://255pesmat-creator.github.io/ImmersionCaption/privacy.html)
+**YouTube extension** · [Set up the Web Store or local edition](browser_overlay/BRAVE.md#enable-the-youtube-extension). The local edition is included with the Windows app and works while the store listing is under review. [Privacy policy](https://255pesmat-creator.github.io/ImmersionCaption/privacy.html)
 
 ![Japanese captions with inline English hints and readings](docs/immersion.png)
 
